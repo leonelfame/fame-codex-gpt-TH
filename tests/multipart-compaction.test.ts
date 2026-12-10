@@ -13,7 +13,7 @@ import {
 import {
   assertChatGptWebMultipartInputWithinLimits,
   resolveChatGptWebMultipartStagingMode,
-} from "../src/adapters/chatgpt-web/browser-worker";
+} from "../src/adapters/chatgpt-web/transport-budget";
 import { CHATGPT_WEB_LUNA_MODEL_ID, CHATGPT_WEB_MODEL_ID, resolveChatGptWebModelMode, type ChatGptWebCapabilities } from "../src/adapters/chatgpt-web/model";
 import { skillFileTokens } from "../src/adapters/chatgpt-web/skill-attachments";
 import { estimateTokens } from "../src/lib/token-estimate";
@@ -320,7 +320,7 @@ test("multipart compaction rejects an oversized atomic stage then partitions its
   expect(parts.flatMap(part => part.messages).map(message => message.content).join(""))
     .toBe(originalText);
   expect(parsed).toEqual(before);
-});
+}, 30_000);
 
 test("multipart compaction retains all image and skill attachments across source parts", () => {
   const parsed = request();

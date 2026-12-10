@@ -1,6 +1,6 @@
 {
   "name": "fame-codex-launcher",
-  "version": "6.1.29",
+  "version": "6.2.2",
   "private": true,
   "description": "Desktop control center for Fame Codex",
   "author": "leonelfame",
@@ -8,9 +8,7 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "bun run scripts/dev.cjs",
-    "audit": "bun audit",
-    "icons:generate": "node scripts/generate-icons.cjs",
-    "icons:tray": "node scripts/generate-icons.cjs --tray-only",
+    "audit": "bun run scripts/audit.cjs",
     "typecheck": "tsc --noEmit",
     "build:renderer": "vite build",
     "build": "bun run typecheck && bun run build:renderer",

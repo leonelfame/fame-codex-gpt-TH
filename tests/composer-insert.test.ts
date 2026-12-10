@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { chromium } from "playwright-core";
-import { ChatGptBrowserWorker, insertPlainTextIntoComposer, replacePlainTextInComposer } from "../src/adapters/chatgpt-web/browser-worker";
+import {
+  ChatGptBrowserWorker,
+  insertPlainTextIntoComposer,
+  replacePlainTextInComposer,
+} from "../src/adapters/chatgpt-web/browser-worker";
 
 /**
  * The composer insert runs inside the page, where the caret state is whatever the last UI
@@ -59,8 +63,14 @@ function harness(options: {
   };
   (globalThis as Record<string, unknown>).document = fakeDocument;
   (globalThis as Record<string, unknown>).window = { getSelection: () => selection };
-  return { composer: composer as unknown as HTMLElement, calls, selection, fakeDocument,
-    selectedNode: () => selectedNode, collapsedRange: () => collapsedRange };
+  return {
+    composer: composer as unknown as HTMLElement,
+    calls,
+    selection,
+    fakeDocument,
+    selectedNode: () => selectedNode,
+    collapsedRange: () => collapsedRange,
+  };
 }
 
 test("places the caret itself when focus has not yet produced one in the composer", () => {
@@ -99,10 +109,12 @@ test("reports a genuinely rejected edit as a failure", () => {
   expect(insertPlainTextIntoComposer(composer, "staged part")).toBeFalse();
 });
 
-test("replaces a restored draft in plain composer attachments even with an existing caret (#977)", () => {
+test("replaces a restored draft in plain composer attachments even when a caret is already inside (#977)", () => {
   const { composer, calls, selection, selectedNode, collapsedRange } = harness({
-    focusable: true, caretInsideComposer: true,
+    focusable: true,
+    caretInsideComposer: true,
   });
+
   expect(replacePlainTextInComposer(composer, "staged part")).toBeTrue();
   expect(selectedNode()).toBe(composer);
   expect(collapsedRange()).toBeFalse();
@@ -110,11 +122,42 @@ test("replaces a restored draft in plain composer attachments even with an exist
   expect(calls).toEqual([{ command: "insertText", value: "staged part" }]);
 });
 
-test("plain replacement fails safely when the composer cannot take focus (#977)", () => {
+test("refuses plain replacement when focus cannot enter the composer (#977)", () => {
   const { composer, calls } = harness({ focusable: false, caretInsideComposer: false });
+
   expect(replacePlainTextInComposer(composer, "staged part")).toBeFalse();
   expect(calls).toEqual([]);
 });
+
+test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("multipart attachment replaces a draft restored after the initial clear", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHATGPT_DOM_TEST_BROWSER, headless: true });
+  try {
+    const page = await browser.newPage();
+    const worker = Object.assign(Object.create(ChatGptBrowserWorker.prototype), {
+      config: { appName: "Codex Native2" },
+    });
+    await page.setContent('<form><div id="prompt-textarea" contenteditable="true" style="min-height:40px">old draft</div></form>');
+    await page.locator("#prompt-textarea").evaluate(element => {
+      element.addEventListener("input", () => {
+        if (!element.textContent) queueMicrotask(() => {
+          element.textContent = "restored old draft ".repeat(3_000);
+          element.setAttribute("data-draft-restored", "true");
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          range.collapse(false);
+          window.getSelection()!.removeAllRanges();
+          window.getSelection()!.addRange(range);
+        });
+      }, { once: true });
+    });
+    const prompt = "Current stage\n```json\n{\"text\": \"keep literal Markdown\"}\n```\n" + "context ".repeat(24_000) + "END";
+    await worker.attachPrompt(page, prompt, false);
+    expect(await page.locator("#prompt-textarea").getAttribute("data-draft-restored")).toBe("true");
+    expect(await worker.attachedPromptText(page)).toBe(prompt);
+    await worker.attachPrompt(page, "Next stage\nwith a different request", false);
+    expect(await worker.attachedPromptText(page)).toBe("Next stage\nwith a different request");
+  } finally { await browser.close(); }
+}, 30_000);
 
 test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("a selected connector never appends a new request to an old draft", async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHATGPT_DOM_TEST_BROWSER, headless: true });

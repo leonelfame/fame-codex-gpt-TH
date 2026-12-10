@@ -90,6 +90,14 @@ test("MCP reconnect reveals credential fields when the saved pair has disappeare
   assert.equal(render().find(node => node.type === "PrimaryButton").props.disabled, true);
 });
 
+test("browser data reset is explicitly confirmed and exposed through launcher IPC", () => {
+  assert.match(appSource, /confirmBrowserReset \? \(/);
+  assert.match(appSource, /await api!\.resetEmbeddedBrowserData\(\)/);
+  assert.match(preloadSource, /launcher:browser-reset-data/);
+  assert.match(electronMain, /"launcher:browser-logout", "launcher:browser-reset-data"/);
+  assert.match(electronMain, /handle\("launcher:browser-reset-data", async \(\) => \{\s*const browser = await browserHost\.resetEmbeddedBrowserData\(\);\s*dismissSessionReminder\(\);\s*return browser;/);
+});
+
 test("Bigger Context waits for startup and route recovery without invalidating healthy setup", async () => {
   const vm = require("node:vm");
   for (const fails of [false, true]) {

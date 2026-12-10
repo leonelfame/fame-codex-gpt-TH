@@ -1781,6 +1781,19 @@ function SettingsSurface({
       setBusy(false);
     }
   };
+  const resetEmbeddedBrowserData = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api!.resetEmbeddedBrowserData();
+      setBrowserDataReset(true);
+      setConfirmBrowserReset(false);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
   const setInteractionMode = async (mode: BrowserInteractionMode) => {
     setBusy(true);
     setError(null);
@@ -1803,19 +1816,6 @@ function SettingsSurface({
         updateState(result.state);
         setIntegrationRemoved(true);
       }
-    } catch (cause) {
-      setError(messageOf(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const resetEmbeddedBrowserData = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api!.resetEmbeddedBrowserData();
-      setBrowserDataReset(true);
-      setConfirmBrowserReset(false);
     } catch (cause) {
       setError(messageOf(cause));
     } finally {
