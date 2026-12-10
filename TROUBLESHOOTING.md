@@ -5,7 +5,7 @@ editing Codex configuration, or opening a new issue.
 
 ## The first five minutes
 
-1. Install the [latest release](https://github.com/leonelfame/fame-codex/releases/latest). Quit
+1. Install the [latest release](https://github.com/leonelfame/fame-codex-gpt-TH/releases/latest). Quit
    **Fame Codex** before running the installer again; updating preserves its private ChatGPT
    profile and launcher configuration.
 2. In **Setup**, confirm that ChatGPT sign-in, the browser smoke test, and **Install into Codex**
@@ -98,7 +98,7 @@ Choose one route owner:
 
 Do not hand-edit the launcher's route journal. It exists so setup and removal can fail closed instead
 of silently destroying another provider's configuration. First-class external-router composition is
-tracked in [#205](https://github.com/leonelfame/fame-codex/issues/205), but is not supported today.
+tracked in [#205](https://github.com/leonelfame/fame-codex-gpt-TH/issues/205), but is not supported today.
 
 ## `Codex interrupt lifecycle hook changed after setup`
 

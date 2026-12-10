@@ -40,12 +40,12 @@ for (const [path, needle] of expected) {
   if (!readFileSync(resolve(root, path), "utf8").includes(needle)) throw new Error(`${path} is not synchronized to ${packageVersion}`);
 }
 const mainReadme = readFileSync(resolve(root, "README.md"), "utf8");
-if (!mainReadme.includes("https://github.com/leonelfame/fame-codex/releases")) {
+if (!mainReadme.includes("https://github.com/leonelfame/fame-codex-gpt-TH/releases")) {
   throw new Error("README.md must link to published Fame Codex releases");
 }
 for (const path of ["README.ja.md", "README.ko.md"]) {
   const readme = readFileSync(resolve(root, path), "utf8");
-  if (!readme.includes("https://github.com/leonelfame/fame-codex/releases")) {
+  if (!readme.includes("https://github.com/leonelfame/fame-codex-gpt-TH/releases")) {
     throw new Error(`${path} must link to published Fame Codex releases`);
   }
 }

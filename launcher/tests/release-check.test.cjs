@@ -4,7 +4,7 @@ const { checkForUpdates, createReleaseCheckController } = require("../electron/r
 
 const release = (version, extra = {}) => ({
   tag_name: `v${version}`, prerelease: version.includes("-"), draft: false,
-  assets: [{ name: `fame-codex-${version}-win-x64.exe`, browser_download_url: `https://github.com/leonelfame/fame-codex/releases/download/v${version}/fame-codex-${version}-win-x64.exe` }], ...extra,
+  assets: [{ name: `fame-codex-${version}-win-x64.exe`, browser_download_url: `https://github.com/leonelfame/fame-codex-gpt-TH/releases/download/v${version}/fame-codex-${version}-win-x64.exe` }], ...extra,
 });
 const check = (fetchJson, options = {}) => checkForUpdates({ currentVersion: "6.1.14-beta.2", platform: "win32", arch: "x64", includePrereleases: false, fetchJson, ...options });
 
@@ -35,11 +35,11 @@ test("missing platform asset offers the release page and does not invent a downl
   const result = await check(async () => release("6.1.14", { assets: [] }));
   assert.equal(result.status, "available");
   assert.equal(result.downloadUrl, null);
-  assert.equal(result.releaseUrl, "https://github.com/leonelfame/fame-codex/releases/tag/v6.1.14");
+  assert.equal(result.releaseUrl, "https://github.com/leonelfame/fame-codex-gpt-TH/releases/tag/v6.1.14");
 });
 
 test("checks reject untrusted download links and credential-bearing URLs", async () => {
-  for (const url of ["https://example.com/update.exe", "https://user:secret@github.com/leonelfame/fame-codex/releases/download/v6.1.14/fame-codex-6.1.14-win-x64.exe"]) {
+  for (const url of ["https://example.com/update.exe", "https://user:secret@github.com/leonelfame/fame-codex-gpt-TH/releases/download/v6.1.14/fame-codex-6.1.14-win-x64.exe"]) {
     const item = release("6.1.14"); item.assets[0].browser_download_url = url;
     await assert.rejects(check(async () => item), /URL/);
   }
@@ -53,7 +53,7 @@ test("network failures and invalid metadata can be followed by a successful retr
 });
 
 test("macOS manual downloads use the DMG installer", async () => {
-  const value = release("6.1.14", { assets: [{ name: "fame-codex-6.1.14-mac-arm64.dmg", browser_download_url: "https://github.com/leonelfame/fame-codex/releases/download/v6.1.14/fame-codex-6.1.14-mac-arm64.dmg" }] });
+  const value = release("6.1.14", { assets: [{ name: "fame-codex-6.1.14-mac-arm64.dmg", browser_download_url: "https://github.com/leonelfame/fame-codex-gpt-TH/releases/download/v6.1.14/fame-codex-6.1.14-mac-arm64.dmg" }] });
   const result = await check(async () => value, { platform: "darwin", arch: "arm64" });
   assert(result.downloadUrl.endsWith(".dmg"));
 });

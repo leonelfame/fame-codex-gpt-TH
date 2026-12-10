@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leonelfame/fame-codex/releases">Download Fame Codex</a> ·
-  <a href="https://github.com/leonelfame/fame-codex/issues">Report an issue</a> ·
+  <a href="https://github.com/leonelfame/fame-codex-gpt-TH/releases">Download Fame Codex</a> ·
+  <a href="https://github.com/leonelfame/fame-codex-gpt-TH/issues">Report an issue</a> ·
   <a href="https://github.com/leonelfame">Leonelfame</a>
 </p>
 
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#get-started">시작하기</a> · <a href="https://github.com/leonelfame/fame-codex/releases">업데이트</a> · <a href="docs/architecture.md">아키텍처</a> · <a href="TROUBLESHOOTING.md">문제 해결</a>
+  <a href="#get-started">시작하기</a> · <a href="https://github.com/leonelfame/fame-codex-gpt-TH/releases">업데이트</a> · <a href="docs/architecture.md">아키텍처</a> · <a href="TROUBLESHOOTING.md">문제 해결</a>
 </p>
 
 Codex의 네이티브 모델 선택기에서 Pro를 포함해 계정에 제공되는 ChatGPT Web 모델을 사용하세요. ChatGPT Web의 별도 사용 한도를 사용하므로 Work나 Codex의 사용량은 차감되지 않습니다. 기존 인터페이스, 작업, 이미지, 스트리밍은 그대로 유지됩니다.
@@ -47,13 +47,13 @@ Full harness 모드는 MCP를 통해 ChatGPT를 현재 작업의 파일, 터미�
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://github.com/leonelfame/fame-codex/releases/latest/download/install-launcher.sh | sh
+curl -fsSL https://github.com/leonelfame/fame-codex-gpt-TH/releases/latest/download/install-launcher.sh | sh
 ```
 
 **Windows PowerShell**
 
 ```powershell
-irm https://github.com/leonelfame/fame-codex/releases/latest/download/install-launcher.ps1 | iex
+irm https://github.com/leonelfame/fame-codex-gpt-TH/releases/latest/download/install-launcher.ps1 | iex
 ```
 
 </details>
@@ -88,7 +88,7 @@ inbound 포트를 열거나 라우터 포트 포워딩을 설정할 필요가 �
 > **Limits**
 >
 > GPT-5.6 Sol Pro 및 GPT-6 Astra의 현재 ChatGPT 메시지 허용량은
-> [Limits](https://github.com/leonelfame/fame-codex/discussions/309)를 참고하세요.
+> [Limits](https://github.com/leonelfame/fame-codex-gpt-TH/discussions/309)를 참고하세요.
 > 컨텍스트 한도는 계정 유형과 선택한 effort에 따라 달라집니다. Plus의 Medium/High는 실측
 > 90,000-token 창을 사용하며, 실험적 3× context를 활성화하면 최대 270,000 tokens까지 확장됩니다.
 > 모든 경우에 네이티브 Codex compaction이 지원됩니다.
@@ -166,7 +166,7 @@ Temporary Chat은 [ChatGPT의 개인정보 보호 모드](https://help.openai.co
 <a id="development"></a>
 
 ```bash
-git clone https://github.com/leonelfame/fame-codex.git && \
+git clone https://github.com/leonelfame/fame-codex-gpt-TH.git && \
 cd fame-codex && \
 bun run app
 ```
@@ -189,10 +189,10 @@ bun run app:package
 
 ## Maintainer
 
-[Leonelfame](https://github.com/leonelfame) maintains and distributes Fame Codex at [leonelfame/fame-codex](https://github.com/leonelfame/fame-codex).
+[Leonelfame](https://github.com/leonelfame) maintains and distributes Fame Codex at [leonelfame/fame-codex-gpt-TH](https://github.com/leonelfame/fame-codex-gpt-TH).
 
 See the [Fame Codex project notice](FAME_CODEX_NOTICE.md) and [license notices](LICENSES/).
 
 ---
 
-[문제 해결](TROUBLESHOOTING.md) · [보안](SECURITY.md) · [프로젝트 고지](FAME_CODEX_NOTICE.md) · [CI](https://github.com/leonelfame/fame-codex/actions/workflows/ci.yml)
+[문제 해결](TROUBLESHOOTING.md) · [보안](SECURITY.md) · [프로젝트 고지](FAME_CODEX_NOTICE.md) · [CI](https://github.com/leonelfame/fame-codex-gpt-TH/actions/workflows/ci.yml)

@@ -6,11 +6,11 @@
   "author": "Leonelfame (Fame Codex)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leonelfame/fame-codex.git"
+    "url": "git+https://github.com/leonelfame/fame-codex-gpt-TH.git"
   },
-  "homepage": "https://github.com/leonelfame/fame-codex#readme",
+  "homepage": "https://github.com/leonelfame/fame-codex-gpt-TH#readme",
   "bugs": {
-    "url": "https://github.com/leonelfame/fame-codex/issues"
+    "url": "https://github.com/leonelfame/fame-codex-gpt-TH/issues"
   },
   "packageManager": "bun@1.4.0",
   "type": "module",

@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leonelfame/fame-codex/releases">Download Fame Codex</a> ·
-  <a href="https://github.com/leonelfame/fame-codex/issues">Report an issue</a> ·
+  <a href="https://github.com/leonelfame/fame-codex-gpt-TH/releases">Download Fame Codex</a> ·
+  <a href="https://github.com/leonelfame/fame-codex-gpt-TH/issues">Report an issue</a> ·
   <a href="https://github.com/leonelfame">Leonelfame</a>
 </p>
 
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#get-started">Get started</a> · <a href="https://github.com/leonelfame/fame-codex/releases">What’s new</a> · <a href="docs/architecture.md">Architecture</a> · <a href="TROUBLESHOOTING.md">Troubleshooting</a>
+  <a href="#get-started">Get started</a> · <a href="https://github.com/leonelfame/fame-codex-gpt-TH/releases">What’s new</a> · <a href="docs/architecture.md">Architecture</a> · <a href="TROUBLESHOOTING.md">Troubleshooting</a>
 </p>
 
 **Fame Codex** is [Leonelfame's](https://github.com/leonelfame) desktop bridge for running Codex with a signed-in ChatGPT Web session. Choose a model ending in **(Web)** in Codex, and the launcher handles the browser connection. In Full harness mode, Codex can use its local tools through MCP, subject to the current task's permissions.
@@ -28,13 +28,13 @@ The available models, reasoning efforts, and usage limits depend on your signed-
   <img src="assets/readme/launcher.png" width="640" alt="Fame Codex setup window with the pixel F icon, blue terminal text, and ChatGPT connection checks.">
 </p>
 
-The screenshot shows the local development build. Downloadable packages and their supported platforms are listed on the [Releases page](https://github.com/leonelfame/fame-codex/releases).
+The screenshot shows the local development build. Downloadable packages and their supported platforms are listed on the [Releases page](https://github.com/leonelfame/fame-codex-gpt-TH/releases).
 
 <div id="get-started"><a id="quick-start"></a></div>
 
 ## Get started
 
-Open [Releases](https://github.com/leonelfame/fame-codex/releases) and download an installer attached to a published release. Read its release notes for known issues and platform support. A version in this source tree does not mean its installer has been published.
+Open [Releases](https://github.com/leonelfame/fame-codex-gpt-TH/releases) and download an installer attached to a published release. Read its release notes for known issues and platform support. A version in this source tree does not mean its installer has been published.
 
 **Available models:** Free/Go → **Luna / Think**. Paid accounts → **GPT-6 Sol** and **GPT-5.6 Sol**, with **Instant–High**, plus **Extra High** and **Pro** when available. Each version has its own entry; existing GPT-5.6 chats keep GPT-5.6. Availability depends on your account and workspace.
 
@@ -94,13 +94,13 @@ Finish active Codex Web turns before quitting the launcher to update. Closing th
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://github.com/leonelfame/fame-codex/releases/latest/download/install-launcher.sh | sh
+curl -fsSL https://github.com/leonelfame/fame-codex-gpt-TH/releases/latest/download/install-launcher.sh | sh
 ```
 
 **Windows PowerShell**
 
 ```powershell
-irm https://github.com/leonelfame/fame-codex/releases/latest/download/install-launcher.ps1 | iex
+irm https://github.com/leonelfame/fame-codex-gpt-TH/releases/latest/download/install-launcher.ps1 | iex
 ```
 
 </details>
@@ -136,7 +136,7 @@ The launcher's **MCP** page guides the complete setup. For the exact clicks, see
 
 > **Limits**
 >
-> See [Limits](https://github.com/leonelfame/fame-codex/discussions/309) for the current
+> See [Limits](https://github.com/leonelfame/fame-codex-gpt-TH/discussions/309) for the current
 > ChatGPT message allowances for **GPT-5.6 Sol Pro** and **GPT-6 Astra**. Context limits depend on
 > the account type and selected effort. Plus Medium/High uses a measured 90,000-token window.
 > GPT-5.6 supports up to 270,000 tokens with experimental **3× context** enabled, with native
@@ -224,7 +224,7 @@ and workspace policies; it does not bypass authentication or access controls.
 <a id="development"></a>
 
 ```bash
-git clone https://github.com/leonelfame/fame-codex.git && \
+git clone https://github.com/leonelfame/fame-codex-gpt-TH.git && \
 cd fame-codex && \
 bun run app
 ```
@@ -247,10 +247,10 @@ bun run app:package
 
 ## Maintainer
 
-[Leonelfame](https://github.com/leonelfame) maintains and distributes Fame Codex at [leonelfame/fame-codex](https://github.com/leonelfame/fame-codex).
+[Leonelfame](https://github.com/leonelfame) maintains and distributes Fame Codex at [leonelfame/fame-codex-gpt-TH](https://github.com/leonelfame/fame-codex-gpt-TH).
 
 See the [Fame Codex project notice](FAME_CODEX_NOTICE.md) and [license notices](LICENSES/).
 
 ---
 
-[Troubleshooting](TROUBLESHOOTING.md) · [Security](SECURITY.md) · [Project notice](FAME_CODEX_NOTICE.md) · [CI](https://github.com/leonelfame/fame-codex/actions/workflows/ci.yml)
+[Troubleshooting](TROUBLESHOOTING.md) · [Security](SECURITY.md) · [Project notice](FAME_CODEX_NOTICE.md) · [CI](https://github.com/leonelfame/fame-codex-gpt-TH/actions/workflows/ci.yml)

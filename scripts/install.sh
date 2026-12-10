@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPOSITORY="${CODEX_CHATGPT_WEB_REPOSITORY:-leonelfame/fame-codex}"
+REPOSITORY="${CODEX_CHATGPT_WEB_REPOSITORY:-leonelfame/fame-codex-gpt-TH}"
 VERSION="${CODEX_CHATGPT_WEB_VERSION:-6.2.2}"
 BIN_DIR="${CODEX_CHATGPT_WEB_BIN_DIR:-$HOME/.local/bin}"
 LIB_DIR="${CODEX_CHATGPT_WEB_LIB_DIR:-$HOME/.local/lib/codex-chatgpt-web}"

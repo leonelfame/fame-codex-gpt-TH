@@ -69,7 +69,7 @@ test("Fame manual update panel shows cooldown failures, recovers, and keeps brow
   const props = { api: {
     checkForUpdates: async () => ++checks === 1
       ? { status: "error", message: "GitHub rate limit", retryAt: 1_060_000 }
-      : { status: "available", latestVersion: "6.1.20", downloadUrl: "https://github.com/leonelfame/fame-codex/releases", releaseUrl: "unused" },
+      : { status: "available", latestVersion: "6.1.20", downloadUrl: "https://github.com/leonelfame/fame-codex-gpt-TH/releases", releaseUrl: "unused" },
     openUpdateRelease: async () => { opened++; return true; },
     setPreference: async (key, enabled) => { assert.equal(key, "includePrereleaseUpdates"); return { [key]: enabled }; },
   }, language: "en", version: "6.1.19", includeBeta: false, updateState: state => { saved = state; } };

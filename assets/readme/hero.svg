@@ -6,7 +6,7 @@
   <path d="M1 43h958M1 237h958" stroke="#344b63" stroke-width="2"/>
   <g font-family="'Courier New',monospace" fill="#93c3ff">
     <text x="24" y="28" font-size="16">Fame Codex</text>
-    <text x="936" y="28" text-anchor="end" font-size="14">leonelfame/fame-codex</text>
+    <text x="936" y="28" text-anchor="end" font-size="14">leonelfame/fame-codex-gpt-TH</text>
     <text x="224" y="127" font-size="52" font-weight="700" fill="#d2eeff">FAME CODEX</text>
     <text x="226" y="167" font-size="21">ChatGPT → MCP → Codex</text>
     <text x="226" y="201" font-size="17">Your projects. Files, commands, and tests.</text>

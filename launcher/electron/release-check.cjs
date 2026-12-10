@@ -1,7 +1,7 @@
 const { compareVersions, parseVersion, releaseVersion, releaseAssetName, validateReleaseAssetUrl } = require("./update.cjs");
 
-const REPOSITORY_URL = "https://github.com/leonelfame/fame-codex";
-const API_URL = "https://api.github.com/repos/leonelfame/fame-codex/releases";
+const REPOSITORY_URL = "https://github.com/leonelfame/fame-codex-gpt-TH";
+const API_URL = "https://api.github.com/repos/leonelfame/fame-codex-gpt-TH/releases";
 
 async function checkForUpdates({ currentVersion, includePrereleases, platform, arch, fetchJson }) {
   const response = await fetchJson(includePrereleases ? `${API_URL}?per_page=100` : `${API_URL}/latest`);

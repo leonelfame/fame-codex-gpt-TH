@@ -50,7 +50,7 @@ function Resolve-LatestReleaseVersion {
   return $Tag
 }
 
-$Repository = if ($env:FAME_CODEX_REPOSITORY) { $env:FAME_CODEX_REPOSITORY } elseif ($env:CODEX_WEB_GPT_REPOSITORY) { $env:CODEX_WEB_GPT_REPOSITORY } else { "leonelfame/fame-codex" }
+$Repository = if ($env:FAME_CODEX_REPOSITORY) { $env:FAME_CODEX_REPOSITORY } elseif ($env:CODEX_WEB_GPT_REPOSITORY) { $env:CODEX_WEB_GPT_REPOSITORY } else { "leonelfame/fame-codex-gpt-TH" }
 if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
   throw "Invalid GitHub repository: $Repository"
 }

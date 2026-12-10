@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPOSITORY="${FAME_CODEX_REPOSITORY:-${CODEX_WEB_GPT_REPOSITORY:-leonelfame/fame-codex}}"
+REPOSITORY="${FAME_CODEX_REPOSITORY:-${CODEX_WEB_GPT_REPOSITORY:-leonelfame/fame-codex-gpt-TH}}"
 VERSION="${FAME_CODEX_VERSION:-${CODEX_WEB_GPT_VERSION:-}}"
 OS="$(uname -s)"
 MACHINE="$(uname -m)"

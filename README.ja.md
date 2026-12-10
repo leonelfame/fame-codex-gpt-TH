@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leonelfame/fame-codex/releases">Download Fame Codex</a> ·
-  <a href="https://github.com/leonelfame/fame-codex/issues">Report an issue</a> ·
+  <a href="https://github.com/leonelfame/fame-codex-gpt-TH/releases">Download Fame Codex</a> ·
+  <a href="https://github.com/leonelfame/fame-codex-gpt-TH/issues">Report an issue</a> ·
   <a href="https://github.com/leonelfame">Leonelfame</a>
 </p>
 
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#get-started">使い始める</a> · <a href="https://github.com/leonelfame/fame-codex/releases">更新内容</a> · <a href="docs/architecture.md">アーキテクチャ</a> · <a href="TROUBLESHOOTING.md">トラブルシューティング</a>
+  <a href="#get-started">使い始める</a> · <a href="https://github.com/leonelfame/fame-codex-gpt-TH/releases">更新内容</a> · <a href="docs/architecture.md">アーキテクチャ</a> · <a href="TROUBLESHOOTING.md">トラブルシューティング</a>
 </p>
 
 アカウントで利用可能な Pro を含む ChatGPT Web モデルを、Codex のネイティブモデル選択画面から使えます。ChatGPT Web の独立した利用枠を使うため、Work や Codex の利用枠は消費しません。UI、タスク、画像、ストリーミングはそのままです。
@@ -47,13 +47,13 @@ Full ハーネスモードでは、MCP を通じて ChatGPT を現在のタス�
 **macOS / Linux**
 
 ```bash
-curl -fsSL https://github.com/leonelfame/fame-codex/releases/latest/download/install-launcher.sh | sh
+curl -fsSL https://github.com/leonelfame/fame-codex-gpt-TH/releases/latest/download/install-launcher.sh | sh
 ```
 
 **Windows PowerShell**
 
 ```powershell
-irm https://github.com/leonelfame/fame-codex/releases/latest/download/install-launcher.ps1 | iex
+irm https://github.com/leonelfame/fame-codex-gpt-TH/releases/latest/download/install-launcher.ps1 | iex
 ```
 
 </details>
@@ -84,7 +84,7 @@ ChatGPT のツール呼び出しを現在の Codex タスクへ接続します�
 > **Limits**
 >
 > **GPT-5.6 Sol Pro** と **GPT-6 Astra** の現在の ChatGPT メッセージ上限については、
-> [Limits](https://github.com/leonelfame/fame-codex/discussions/309) を参照してください。
+> [Limits](https://github.com/leonelfame/fame-codex-gpt-TH/discussions/309) を参照してください。
 > Token コンテキスト上限は、アカウント種別と選択した effort によって異なります。Plus の
 > Medium/High は実測 90,000-token ウィンドウを使用し、実験的な **3× context** を有効にすると
 > 最大 270,000 tokens まで拡張されます。いずれの場合もネイティブ Codex compaction に対応します。
@@ -163,7 +163,7 @@ Full モードを有効にする前に、完全な[アーキテクチャ](docs/a
 <a id="development"></a>
 
 ```bash
-git clone https://github.com/leonelfame/fame-codex.git && \
+git clone https://github.com/leonelfame/fame-codex-gpt-TH.git && \
 cd fame-codex && \
 bun run app
 ```
@@ -186,10 +186,10 @@ bun run app:package
 
 ## Maintainer
 
-[Leonelfame](https://github.com/leonelfame) maintains and distributes Fame Codex at [leonelfame/fame-codex](https://github.com/leonelfame/fame-codex).
+[Leonelfame](https://github.com/leonelfame) maintains and distributes Fame Codex at [leonelfame/fame-codex-gpt-TH](https://github.com/leonelfame/fame-codex-gpt-TH).
 
 See the [Fame Codex project notice](FAME_CODEX_NOTICE.md) and [license notices](LICENSES/).
 
 ---
 
-[トラブルシューティング](TROUBLESHOOTING.md) · [セキュリティ](SECURITY.md) · [プロジェクト通知](FAME_CODEX_NOTICE.md) · [CI](https://github.com/leonelfame/fame-codex/actions/workflows/ci.yml)
+[トラブルシューティング](TROUBLESHOOTING.md) · [セキュリティ](SECURITY.md) · [プロジェクト通知](FAME_CODEX_NOTICE.md) · [CI](https://github.com/leonelfame/fame-codex-gpt-TH/actions/workflows/ci.yml)
