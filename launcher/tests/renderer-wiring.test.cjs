@@ -518,7 +518,7 @@ test("installed integration can connect MCP while the native catalog refresh is 
       const base = { snapshot, copy, devProfile: false, operation: null, updateState() {}, setError(error) { if (error) throw new Error(error); } };
       const setup = visit(sandbox.renderSetup({ ...base, activateBrowser: async () => {}, browser: { authenticated: true }, showMcp() {} }));
       assert.equal(setup.find(node => node.type === "SetupRow" && node.props.index === 3).props.complete, installed);
-      assert.equal(setup.find(node => node.props.className === "next-surface-row").props.disabled, !installed);
+      assert.equal(setup.find(node => node.props.className === "mcp-bridge-card").props.disabled, !installed);
       assert.ok(setup.some(node => node.type === "NoticeRow" && node.children.includes(copy.restartCodex)));
       const mcp = visit(sandbox.renderMcp({ ...base, language, interactionMode: "automatic", onDone() {} }));
       const connect = mcp.find(node => node.type === "PrimaryButton" && node.children.includes(copy.reconnect));
@@ -535,7 +535,7 @@ test("MCP navigation remains locked while an operation is active", () => {
   assert.match(appSource, /<McpSurface[\s\S]*?operation=\{operation\}/);
   assert.match(appSource, /const busy = localBusy \|\| operation\?\.status === "running"/);
   assert.match(appSource, /const safeMove = async \(next: number\) => \{\s*if \(busy\) return;/);
-  assert.match(appSource, /disabled=\{busy \|\| index > step\}/);
+  assert.match(appSource, /disabled=\{busy \|\| item\.stepIndex > step\}/);
 });
 
 test("failed doctor reports retain every failed check", () => {
