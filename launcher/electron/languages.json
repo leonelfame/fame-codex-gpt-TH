@@ -1,0 +1,17 @@
+{
+  "en": {
+    "label": "English",
+    "marker": "EN",
+    "locale": "en"
+  },
+  "ja": {
+    "label": "日本語",
+    "marker": "日",
+    "locale": "ja-JP"
+  },
+  "ko": {
+    "label": "한국어",
+    "marker": "한",
+    "locale": "ko-KR"
+  }
+}

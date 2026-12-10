@@ -1,0 +1,78 @@
+:root {
+  color-scheme: dark;
+
+  --blue-100: #72c6ff;
+  --blue-200: #72c6ff;
+  --blue-300: #4faaf0;
+  --blue-900: #102e49;
+  --gray-0: #ffffff;
+  --gray-100: #ededed;
+  --gray-300: #afafaf;
+  --gray-500: #5d5d5d;
+  --gray-600: #414141;
+  --gray-700: #303030;
+  --gray-750: #282828;
+  --gray-800: #212121;
+  --gray-900: #181818;
+  --gray-1000: #0d0d0d;
+  --green-300: #40c977;
+  --orange-300: #ff8549;
+  --red-300: #ff6764;
+  --red-400: #fa423e;
+
+  --color-background-surface-under: #000000;
+  --color-background-surface: #080b10;
+  --color-background-sidebar: #10151c;
+  --color-background-elevated: #161e29;
+  --color-background-control: rgb(255 255 255 / 3%);
+  --color-background-control-hover: rgb(255 255 255 / 7%);
+  --color-background-control-active: rgb(255 255 255 / 10%);
+  --color-background-button-secondary: rgb(255 255 255 / 5%);
+  --color-background-button-secondary-hover: rgb(255 255 255 / 8%);
+  --color-background-status-success: rgb(4 184 76 / 16%);
+  --color-background-status-warning: rgb(255 133 73 / 12%);
+  --color-background-status-error: rgb(250 66 62 / 13%);
+
+  --color-text-primary: #edf5ff;
+  --color-text-secondary: #bac9d8;
+  --color-text-tertiary: #91a2b5;
+  --color-text-disabled: rgb(255 255 255 / 32%);
+  --color-text-accent: var(--blue-100);
+  --color-text-success: var(--green-300);
+  --color-text-warning: var(--orange-300);
+  --color-text-error: var(--red-300);
+
+  --color-icon-primary: rgb(255 255 255 / 90%);
+  --color-icon-secondary: rgb(255 255 255 / 70%);
+  --color-icon-tertiary: rgb(255 255 255 / 50%);
+  --color-border: #334252;
+  --color-border-light: #22303e;
+  --color-border-heavy: rgb(255 255 255 / 16%);
+  --color-border-focus: #72c6ff;
+
+  --font-ui: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-lg: 14px;
+  --text-title: 17px;
+
+  --height-titlebar: 40px;
+  --height-row: 32px;
+  --height-control: 32px;
+  --sidebar-width: 184px;
+  --content-width: 760px;
+  --settings-width: 680px;
+
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-round: 999px;
+
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --duration-micro: 0ms;
+  --duration-panel: 0ms;
+}

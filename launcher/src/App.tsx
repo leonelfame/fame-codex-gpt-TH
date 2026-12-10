@@ -1,0 +1,2749 @@
+import languages from "../electron/languages.json";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { copyFor, localizeRuntimeMessage, type Copy } from "./i18n";
+import { Icon, type IconName } from "./icons";
+import { LimitsSurface } from "./LimitsSurface";
+import { AiPassSettings } from "./AiPassSettings";
+import { UpdatesSettings } from "./UpdatesSettings";
+import { ModelsSettings } from "./ModelsSettings";
+import { limitsCopyFor } from "./limits-copy";
+import { useLimits } from "./useLimits";
+import { describeTurnActivity } from "./turn-activity";
+import type {
+  BrowserInteractionMode,
+  BrowserState,
+  DoctorReport,
+  Language,
+  LauncherSnapshot,
+  LauncherState,
+  LogRecord,
+  OperationState,
+  Surface,
+} from "./types";
+
+const api = window.codexWebLauncher;
+const FAME_ICON_URL = new URL("../assets/icon.png", import.meta.url).href;
+const SURFACE_SHORTCUTS: readonly Surface[] = ["browser", "setup", "mcp", "activity", "limits", "settings"];
+
+export function App() {
+  const [snapshot, setSnapshot] = useState<LauncherSnapshot | null>(null);
+  const [browser, setBrowser] = useState<BrowserState | null>(null);
+  const [operation, setOperation] = useState<OperationState | null>(null);
+  const [logs, setLogs] = useState<LogRecord[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const catalogError = useRef<string | null>(null);
+  const documentLanguage = snapshot?.state.language ?? "en";
+
+  useEffect(() => {
+    document.documentElement.lang = documentLanguage;
+  }, [documentLanguage]);
+
+  useEffect(() => {
+    if (!api) return;
+    let cancelled = false;
+    void api.snapshot().then((next) => {
+      if (cancelled) return;
+      setSnapshot(next);
+      setBrowser(next.browser);
+      setLogs(next.logs);
+      setOperation(next.operation);
+      if (next.operation?.status === "failed" && next.operation.name !== "mcp-verification") {
+        if (next.operation.name === "catalog-verification") catalogError.current = next.operation.message;
+        setError(next.operation.message);
+      }
+    }).catch((cause) => setError(messageOf(cause)));
+    const unsubscribeState = api.onStateChanged((state) => {
+      setSnapshot((current) => current
+        ? {
+            ...current,
+            state,
+            smokePassed: current.smokePassed
+              || (state.browserSmokePassed === true && state.browserSmokeVersion === current.version),
+          }
+        : current);
+    });
+    const unsubscribeConnectorNames = api.onConnectorNamesChanged(names => {
+      setSnapshot(current => current ? { ...current, ...names } : current);
+    });
+    const unsubscribeBrowser = api.onBrowserState(setBrowser);
+    const unsubscribeOperation = api.onOperation((next) => {
+      setOperation(next);
+      if (next.name === "catalog-verification") {
+        if (next.status === "failed") catalogError.current = next.message;
+        if (next.status === "completed") {
+          const resolved = catalogError.current;
+          setError(current => current === resolved ? null : current);
+          catalogError.current = null;
+        }
+      }
+      if (next.status === "failed" && next.name !== "mcp-verification") setError(next.message);
+    });
+    let pendingLogs: LogRecord[] = [];
+    let logFlush: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribeLog = api.onLog((record) => {
+      pendingLogs.push(record);
+      if (pendingLogs.length > 300) pendingLogs = pendingLogs.slice(-300);
+      if (logFlush !== undefined) return;
+      logFlush = setTimeout(() => {
+        const batch = pendingLogs;
+        pendingLogs = [];
+        logFlush = undefined;
+        if (!cancelled) setLogs(current => [...current, ...batch].slice(-300));
+      }, 150);
+    });
+    const unsubscribeUpdate = api.onUpdateState((update) => {
+      setSnapshot((current) => current ? { ...current, update } : current);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribeState();
+      unsubscribeConnectorNames();
+      unsubscribeBrowser();
+      unsubscribeOperation();
+      unsubscribeLog();
+      clearTimeout(logFlush);
+      unsubscribeUpdate();
+    };
+  }, []);
+
+  const updateState = useCallback((state: LauncherState) => {
+    setSnapshot((current) => current
+      ? {
+          ...current,
+          state,
+          smokePassed: current.smokePassed
+            || (state.browserSmokePassed === true && state.browserSmokeVersion === current.version),
+        }
+      : current);
+  }, []);
+
+  if (!api) return <FatalMessage message="Launcher IPC is unavailable." />;
+  if (!snapshot) return <LaunchLoading />;
+
+  const language = snapshot.state.language ?? "en";
+  const copy = copyFor(language, snapshot.connectorNames);
+
+  return (
+    <div
+      className="app-root"
+      data-language={language}
+      data-platform={snapshot.platform}
+      data-profile={snapshot.profile}
+      data-theme="dark"
+    >
+      <>
+        {!snapshot.state.onboardingComplete ? (
+          <Onboarding
+            key="onboarding"
+            language={language}
+            setError={setError}
+            snapshot={snapshot}
+            updateState={updateState}
+          />
+        ) : (
+          <LauncherShell
+            browser={browser}
+            copy={copy}
+            key="launcher"
+            language={language}
+            logs={logs}
+            operation={operation}
+            setError={setError}
+            snapshot={snapshot}
+            updateState={updateState}
+          />
+        )}
+      </>
+      <>
+        {error ? <ErrorToast copy={copy} message={error} onDismiss={() => setError(null)} /> : null}
+      </>
+    </div>
+  );
+}
+
+function Onboarding({
+  language,
+  setError,
+  snapshot,
+  updateState,
+}: {
+  language: Language;
+  setError: (error: string | null) => void;
+  snapshot: LauncherSnapshot;
+  updateState: (state: LauncherState) => void;
+}) {
+  const [stage, setStage] = useState<"language" | "interaction" | "support">(
+    snapshot.state.language ? "interaction" : "language",
+  );
+  const [selectedLanguage, setSelectedLanguage] = useState<Language>(language);
+  const [selectedInteractionMode, setSelectedInteractionMode] = useState<BrowserInteractionMode>(
+    snapshot.state.browserInteractionMode,
+  );
+  const [busy, setBusy] = useState(false);
+  const localized = copyFor(selectedLanguage);
+  const isLanguage = stage === "language";
+  const isInteraction = stage === "interaction";
+  const stageIndex = isLanguage ? 0 : isInteraction ? 1 : 2;
+
+  const chooseLanguage = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setLanguage(selectedLanguage));
+      setStage("interaction");
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openSocial = async (target: "github") => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.openSocial(target));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finish = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.completeOnboarding(selectedLanguage, selectedInteractionMode));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main
+
+      className="welcome"
+
+    >
+      <header className="welcome-top draggable">
+        <div className="welcome-brand no-drag">
+          <BrandMark small />
+          <span>{localized.product}</span>
+          {snapshot.profile === "development" ? <em className="dev-profile-badge">{localized.devBadge}</em> : null}
+        </div>
+        <span className="welcome-version no-drag">v{snapshot.version}</span>
+      </header>
+
+      <>
+        <section
+
+          className="welcome-stage"
+
+          key={stage}
+
+        >
+          <h1>{isLanguage
+            ? localized.chooseLanguage
+            : isInteraction ? localized.interactionMode : localized.supportTitle}</h1>
+          <p>{isLanguage
+            ? localized.chooseLanguageHint
+            : isInteraction ? localized.interactionModeOnboardingBody : localized.supportBody}</p>
+
+          {isLanguage ? (
+            <div className="welcome-options" role="radiogroup" aria-label={localized.chooseLanguage}>
+              {languageOptions.map(option => (
+                <WelcomeOption
+                  key={option.value}
+                  active={selectedLanguage === option.value}
+                  label={option.label}
+                  marker={option.marker}
+                  onClick={() => setSelectedLanguage(option.value)}
+                />
+              ))}
+            </div>
+          ) : isInteraction ? (
+            <InteractionModePicker
+              className="welcome-interaction-mode-picker"
+              copy={localized}
+              disabled={busy}
+              mode={selectedInteractionMode}
+              onChange={setSelectedInteractionMode}
+            />
+          ) : (
+            <div className="welcome-options">
+              <WelcomeAction
+                complete={snapshot.state.githubOpened}
+                disabled={busy}
+                icon="github"
+                label={snapshot.state.githubOpened ? localized.starred : localized.star}
+                onClick={() => openSocial("github")}
+              />
+            </div>
+          )}
+        </section>
+      </>
+
+      <footer className="welcome-footer">
+        <div>
+          {!isLanguage ? (
+            <button
+              className="text-button"
+              onClick={() => setStage(isInteraction ? "language" : "interaction")}
+              type="button"
+            >
+              {localized.previous}
+            </button>
+          ) : null}
+        </div>
+        <div className="welcome-progress" aria-label={`${stageIndex + 1} / 3`}>
+          {[0, 1, 2].map(index => (
+            <span
+              className={index < stageIndex ? "is-complete" : index === stageIndex ? "is-active" : ""}
+              key={index}
+            />
+          ))}
+        </div>
+        <PrimaryButton
+          disabled={busy || (stage === "support" && !snapshot.state.githubOpened)}
+          onClick={isLanguage
+            ? chooseLanguage
+            : isInteraction ? () => setStage("support") : finish}
+        >
+          {stage === "support" ? localized.finishWelcome : localized.continue}
+        </PrimaryButton>
+      </footer>
+    </main>
+  );
+}
+
+function LauncherShell({
+  browser,
+  copy,
+  language,
+  logs,
+  operation,
+  setError,
+  snapshot,
+  updateState,
+}: {
+  browser: BrowserState | null;
+  copy: Copy;
+  language: Language;
+  logs: LogRecord[];
+  operation: OperationState | null;
+  setError: (error: string | null) => void;
+  snapshot: LauncherSnapshot;
+  updateState: (state: LauncherState) => void;
+}) {
+  const interactionSetupComplete = snapshot.state.coreSetupComplete === true;
+  const firstRunZeroRiskSetup = snapshot.state.browserInteractionMode === "manual"
+    && snapshot.state.coreSetupComplete !== true;
+  const [surface, setSurface] = useState<Surface>(
+    firstRunZeroRiskSetup ? "mcp" : interactionSetupComplete ? "browser" : "setup",
+  );
+  const devProfile = snapshot.profile === "development";
+  const lastPanel = useRef<Exclude<Surface, "browser">>(firstRunZeroRiskSetup ? "mcp" : "setup");
+  const consoleOpen = surface !== "browser";
+  useEffect(() => {
+    if (surface !== "browser") lastPanel.current = surface;
+  }, [surface]);
+  const [browserSlot, setBrowserSlot] = useState<HTMLDivElement | null>(null);
+  const [sessionReminderDue, setSessionReminderDue] = useState(false);
+  const [mcpTargetMode, setMcpTargetMode] = useState<BrowserInteractionMode | null>(null);
+  const [biggerContextRecommendationOpen, setBiggerContextRecommendationOpen] = useState(
+    snapshot.state.browserInteractionMode === "automatic"
+      && snapshot.state.coreSetupComplete === true
+      && snapshot.state.biggerContextAvailable === true
+      && !snapshot.state.experimentalBiggerContext,
+  );
+  const [biggerContextRecommendationBusy, setBiggerContextRecommendationBusy] = useState(false);
+  const browserSlotRef = useCallback((node: HTMLDivElement | null) => setBrowserSlot(node), []);
+  const browserSurfaceActive = !biggerContextRecommendationOpen;
+  const needsBrowser = snapshot.state.browserInteractionMode === "automatic"
+    && browser?.authenticated !== true;
+  const needsSetup = !needsBrowser && !interactionSetupComplete;
+  const mcpOptional = snapshot.state.browserInteractionMode === "automatic"
+    && snapshot.state.coreSetupComplete === true
+    && snapshot.state.mcpSetupComplete !== true;
+  const updateVisible = ["available", "downloading", "installing"].includes(snapshot.update.status);
+  const updateBusy = snapshot.update.status === "downloading" || snapshot.update.status === "installing";
+  const updateVersion = "version" in snapshot.update ? snapshot.update.version : null;
+  const selectedManualTab = browser?.tabs.find(tab => tab.active && tab.interactionMode === "manual");
+  const approvalTabs = browser?.tabs.filter(tab => tab.status === "running" && tab.approvalPending) ?? [];
+  const limits = useLimits(api!, snapshot.state.browserInteractionMode === "manual", surface === "limits");
+  const limitsCopy = limitsCopyFor(language);
+
+  useEffect(() => {
+    if (snapshot.state.browserInteractionMode === "manual" || snapshot.state.biggerContextAvailable !== true) {
+      setBiggerContextRecommendationOpen(false);
+    }
+  }, [snapshot.state.browserInteractionMode, snapshot.state.biggerContextAvailable]);
+
+  useEffect(() => {
+    if (!selectedManualTab) return;
+    setSurface("browser");
+    setBiggerContextRecommendationOpen(false);
+    void api!.setBrowserSurfaceActive(true).catch((cause) => setError(messageOf(cause)));
+  }, [selectedManualTab?.id, selectedManualTab?.manualState, setError]);
+
+  useLayoutEffect(() => {
+    let cancelled = false;
+    let animationFrame = 0;
+    let observer: ResizeObserver | null = null;
+
+    const measure = () => {
+      if (!browserSlot) return;
+      cancelAnimationFrame(animationFrame);
+      animationFrame = requestAnimationFrame(() => {
+        const rect = browserSlot.getBoundingClientRect();
+        void api!.setBrowserBounds({
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+        }).catch((cause) => setError(messageOf(cause)));
+      });
+    };
+
+    void api!.setBrowserSurfaceActive(browserSurfaceActive).then(() => {
+      if (cancelled || !browserSurfaceActive || !browserSlot) return;
+      measure();
+      observer = new ResizeObserver(measure);
+      observer.observe(browserSlot);
+      window.addEventListener("resize", measure);
+    }).catch((cause) => setError(messageOf(cause)));
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(animationFrame);
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [browserSlot, browserSurfaceActive, setError]);
+
+  useEffect(() => {
+    const reminderAt = snapshot.state.sessionRefreshReminderAt;
+    const reminderTime = reminderAt === null ? Number.NaN : Date.parse(reminderAt);
+    if (browser?.authenticated !== true || !Number.isFinite(reminderTime)) {
+      setSessionReminderDue(false);
+      return;
+    }
+    const delay = reminderTime - Date.now();
+    if (delay <= 0) {
+      setSessionReminderDue(true);
+      return;
+    }
+    setSessionReminderDue(false);
+    const timer = window.setTimeout(() => setSessionReminderDue(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [browser?.authenticated, snapshot.state.sessionRefreshReminderAt]);
+
+  useEffect(() => {
+    void api!.setSessionReminderVisible(sessionReminderDue && !biggerContextRecommendationOpen)
+      .catch(cause => setError(messageOf(cause)));
+    return () => { void api!.setSessionReminderVisible(false).catch(cause => setError(messageOf(cause))); };
+  }, [sessionReminderDue, biggerContextRecommendationOpen, language, setError]);
+
+  useEffect(() => api!.onSessionReminderLogout(() => {
+    setSurface("browser");
+    void api!.setBrowserSurfaceActive(true).catch(cause => setError(messageOf(cause)));
+  }), [setError]);
+
+  const activateBrowser = useCallback(async (show = false) => {
+    setSurface("browser");
+    await api!.setBrowserSurfaceActive(true);
+    if (show) await api!.showBrowser();
+  }, []);
+
+  useEffect(() => {
+    const navigateByKey = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"))) return;
+      const next = SURFACE_SHORTCUTS[Number(event.key) - 1];
+      if (!next) return;
+      event.preventDefault();
+      if (next === "mcp") setMcpTargetMode(null);
+      setSurface(next);
+    };
+    window.addEventListener("keydown", navigateByKey);
+    return () => window.removeEventListener("keydown", navigateByKey);
+  }, []);
+
+  const installUpdate = async () => {
+    setError(null);
+    try {
+      await api!.installUpdate();
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+
+  const setRecommendedBiggerContext = async (enabled: boolean) => {
+    if (biggerContextRecommendationBusy) return;
+    setBiggerContextRecommendationBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setBiggerContext(enabled));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBiggerContextRecommendationBusy(false);
+    }
+  };
+
+  return (
+    <main className={`app-shell console-shell${consoleOpen ? " console-open" : ""}`}>
+      <header className="app-titlebar draggable">
+        <div className="titlebar-left">
+          <span className="terminal-title"><BrandMark small /><strong>{copy.product}</strong></span>
+          {devProfile ? <span className="titlebar-dev-profile">{copy.devBadge}</span> : null}
+          <IconButton icon="github" label="GitHub" onClick={() => void api!.openExternal(snapshot.urls.github).catch(cause => setError(messageOf(cause)))} />
+        </div>
+      </header>
+      <section className="workspace">
+        {approvalTabs.map(tab => (
+          <div className="tool-approval-notice" key={tab.id} role="status">
+            <Icon name="alert" />
+            <div>
+              <strong>{copy.toolApprovalNeeded} · {browserTabTitleFromTitle(tab.title, copy)}</strong>
+              <p>{copy.toolApprovalPendingBody}</p>
+            </div>
+            <SecondaryButton onClick={() => {
+              setSurface("browser");
+              setBiggerContextRecommendationOpen(false);
+              void api!.selectBrowserTab(tab.id).then(() => activateBrowser(true))
+                .catch(cause => setError(messageOf(cause)));
+            }}>{copy.openChatgpt}</SecondaryButton>
+          </div>
+        ))}
+              <BrowserSurface
+                browser={browser}
+                browserSlotRef={browserSlotRef}
+                copy={copy}
+                interactionMode={snapshot.state.browserInteractionMode}
+                operation={operation}
+                platform={snapshot.platform}
+                setError={setError}
+              />
+      </section>
+
+      <section id="launcher-console" className="console-panel" hidden={!consoleOpen} aria-label={copy.consoleLabel}>
+        <nav className="console-tabs" aria-label={copy.consoleLabel}>
+          <SidebarItem active={surface === "setup"} shortcut={2} icon="setup" label={copy.setup}
+            badge={needsSetup || needsBrowser ? <ActionDot tone="required" /> : null} onClick={() => setSurface("setup")} />
+          <SidebarItem active={surface === "mcp"} shortcut={3} icon="mcp" label="MCP"
+            badge={mcpOptional ? <ActionDot tone="optional" /> : null}
+            onClick={() => { setMcpTargetMode(null); setSurface("mcp"); }} />
+          <SidebarItem active={surface === "activity"} shortcut={4} icon="activity" label={copy.activity} onClick={() => setSurface("activity")} />
+          <SidebarItem active={surface === "limits"} shortcut={5} icon="logs" label={limitsCopy.title}
+            badge={limits.needsAttention ? <span title={limitsCopy.nearLimit} aria-label={limitsCopy.nearLimit} role="img"><ActionDot tone="optional" /></span> : null}
+            onClick={() => setSurface("limits")} />
+          <SidebarItem active={surface === "settings"} shortcut={6} icon="settings" label={copy.settings} onClick={() => setSurface("settings")} />
+        </nav>
+        <div className="console-body" key={surface}>
+            {surface === "setup" ? (
+              <SetupSurface
+                activateBrowser={activateBrowser}
+                browser={browser}
+                copy={copy}
+                devProfile={devProfile}
+                operation={operation}
+                setError={setError}
+                showMcp={() => {
+                  setMcpTargetMode(null);
+                  setSurface("mcp");
+                }}
+                snapshot={snapshot}
+                updateState={updateState}
+              />
+            ) : null}
+            {surface === "mcp" ? (
+              <McpSurface
+                copy={copy}
+                devProfile={devProfile}
+                interactionMode={mcpTargetMode ?? snapshot.state.browserInteractionMode}
+                language={language}
+                onDone={() => {
+                  setMcpTargetMode(null);
+                  setSurface("browser");
+                }}
+                operation={operation}
+                setError={setError}
+                snapshot={snapshot}
+                updateState={updateState}
+              />
+            ) : null}
+            {surface === "activity" ? (
+              <ActivitySurface copy={copy} language={language} logs={logs} browser={browser} setError={setError}
+                openTab={async id => {
+                  await api!.selectBrowserTab(id);
+                  setSurface("browser");
+                  setBiggerContextRecommendationOpen(false);
+                  await activateBrowser(true);
+                }} />
+            ) : null}
+            {surface === "limits" ? (
+              <LimitsSurface
+                api={api!}
+                tracker={limits}
+                language={language}
+                manualMode={snapshot.state.browserInteractionMode === "manual"}
+                runtimeBusy={operation?.status === "running"
+                  || browser?.status === "running" || browser?.status === "testing" || browser?.status === "loading"
+                  || browser?.loading === true
+                  || browser?.tabs.some((tab) => tab.status === "running" || tab.status === "testing" || tab.loading) === true}
+                setError={setError}
+              />
+            ) : null}
+            {surface === "settings" ? (
+              <SettingsSurface
+                configureInteractionMode={(mode) => {
+                  setMcpTargetMode(mode);
+                  setSurface("mcp");
+                }}
+                copy={copy}
+                devProfile={devProfile}
+                language={language}
+                setError={setError}
+                snapshot={snapshot}
+                updateState={updateState}
+              />
+            ) : null}
+        </div>
+      </section>
+      <footer className="terminal-statusbar">
+        <span className="terminal-runtime-state">{copy.browser} · {browser?.status ?? "idle"}</span>
+        {snapshot.update.status === "error" ? <button onClick={() => setSurface("settings")}>{copy.updateCheckFailed}</button> : null}
+        {updateVisible ? <button disabled={updateBusy || operation?.status === "running" || browser?.status === "running"}
+          onClick={() => void installUpdate()}>{updateBusy ? copy.updating : `${copy.updateAvailable} v${updateVersion}`}</button> : null}
+        <button className="console-toggle" type="button" aria-controls="launcher-console" aria-expanded={consoleOpen}
+          onClick={() => setSurface(consoleOpen ? "browser" : lastPanel.current)}>
+          {copy.consoleLabel}<Icon name="chevron" />
+        </button>
+      </footer>
+
+      <>
+        {biggerContextRecommendationOpen ? (
+          <BiggerContextRecommendation
+            busy={biggerContextRecommendationBusy || operation?.status === "running"}
+            checked={snapshot.state.experimentalBiggerContext}
+            copy={copy}
+            onChange={(enabled) => void setRecommendedBiggerContext(enabled)}
+            onClose={() => setBiggerContextRecommendationOpen(false)}
+          />
+        ) : null}
+      </>
+    </main>
+  );
+}
+
+function SidebarItem({
+  active,
+  badge,
+  disabled = false,
+  icon,
+  label,
+  onClick,
+  tone,
+  shortcut,
+}: {
+  active: boolean;
+  badge?: ReactNode;
+  disabled?: boolean;
+  icon: IconName;
+  label: string;
+  onClick: () => void;
+  tone?: "update";
+  shortcut?: number;
+}) {
+  return (
+    <button
+      aria-current={active ? "page" : undefined}
+      aria-keyshortcuts={shortcut ? `Alt+${shortcut}` : undefined}
+      title={shortcut ? `${label} (Alt+${shortcut})` : undefined}
+      className={`sidebar-item${active ? " is-active" : ""}${tone === "update" ? " is-update" : ""}`}
+      disabled={disabled}
+      onClick={onClick}
+      type="button"
+    >
+      {icon === "mcp" ? <McpMark /> : <Icon name={icon} />}
+      <span>{label}</span>
+      {badge ? <i className="sidebar-item-badge">{badge}</i> : null}
+    </button>
+  );
+}
+
+function BrowserSurface({
+  browser,
+  browserSlotRef,
+  copy,
+  interactionMode,
+  operation,
+  platform,
+  setError,
+}: {
+  browser: BrowserState | null;
+  browserSlotRef: (node: HTMLDivElement | null) => void;
+  copy: Copy;
+  interactionMode: BrowserInteractionMode;
+  operation: OperationState | null;
+  platform: string;
+  setError: (error: string | null) => void;
+}) {
+  const [passkeyStarting, setPasskeyStarting] = useState(false);
+  const [passkeyContinuationRequested, setPasskeyContinuationRequested] = useState(false);
+  const passkeyPhase = browser?.passkeyPhase;
+  const passkeyActive = passkeyStarting || Boolean(passkeyPhase);
+  const visible = browser?.visible === true;
+  const manualInteraction = interactionMode === "manual";
+  const passkeyAvailable = !manualInteraction
+    && platform === "darwin"
+    && (browser?.authenticated !== true || passkeyActive);
+  const selectedManualTab = browser?.tabs.find(tab => tab.active && tab.interactionMode === "manual");
+  const navigationLocked = passkeyActive || browser?.status === "running" || browser?.status === "testing";
+  const passkeyWaiting = passkeyAvailable && passkeyPhase === "waiting";
+  const passkeyImporting = passkeyPhase === "importing" || passkeyContinuationRequested;
+  const passkeyBlocked = !passkeyActive && operation?.status === "running";
+  const passkeyDisabled = passkeyBlocked || (passkeyActive && (!passkeyWaiting || passkeyImporting));
+  const passkeyLabel = passkeyImporting ? copy.passkeyImporting
+    : passkeyWaiting ? copy.passkeyContinue : passkeyActive ? copy.passkeyOpening : copy.passkeySignIn;
+  const passkeyTitle = passkeyImporting ? copy.passkeyImporting
+    : passkeyWaiting ? copy.passkeyWaitingTitle : copy.passkeyOpening;
+  const passkeyBody = passkeyImporting ? copy.passkeyImportingBody
+    : passkeyWaiting ? copy.passkeyContinueBody : copy.passkeyOpeningBody;
+  useEffect(() => {
+    if (!passkeyWaiting) setPasskeyContinuationRequested(false);
+  }, [passkeyWaiting]);
+  const navigate = async (action: "back" | "forward" | "reload") => {
+    try {
+      await api!.navigateBrowser(action);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const zoom = async (action: "in" | "out" | "reset") => {
+    try {
+      await api!.zoomBrowser(action);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const toggle = async () => {
+    try {
+      if (visible) await api!.hideBrowser();
+      else await api!.showBrowser();
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const selectTab = async (tabId: string) => {
+    try {
+      await api!.selectBrowserTab(tabId);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const closeTab = async (tabId: string) => {
+    try {
+      await api!.closeBrowserTab(tabId);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const openPasskeyLogin = async () => {
+    if (passkeyActive || passkeyBlocked) return;
+    setPasskeyStarting(true);
+    setError(null);
+    try {
+      await api!.openPasskeyLogin();
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setPasskeyStarting(false);
+    }
+  };
+  const continuePasskeyLogin = async () => {
+    if (!passkeyWaiting || passkeyContinuationRequested) return;
+    setPasskeyContinuationRequested(true);
+    setError(null);
+    try {
+      await api!.continuePasskeyLogin();
+    } catch (cause) {
+      setPasskeyContinuationRequested(false);
+      setError(messageOf(cause));
+    }
+  };
+  const copyManualPrompt = async (tabId: string) => {
+    try {
+      await api!.copyManualPrompt(tabId);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const confirmManualSent = async (tabId: string) => {
+    try {
+      await api!.confirmManualSent(tabId);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+
+  return (
+    <section className="browser-surface" data-idle={browser?.authenticated && !visible && !navigationLocked
+        && !selectedManualTab && !browser.loading && browser.tabs.length <= 1 && operation?.status !== "running" || undefined}>
+      <div className="browser-tab-strip" title={copy.browserTabLimit}>
+        {(browser?.tabs ?? []).map((tab) => (
+          <div
+            className={`browser-tab${tab.active ? " is-active" : ""}`}
+            key={tab.id}
+            onClick={() => void selectTab(tab.id)}
+            role="tab"
+            aria-selected={tab.active}
+          >
+            <BrandMark small />
+            <span title={tab.traceId ? `${tab.title} · ${tab.traceId}` : tab.title}>
+              {browserTabTitleFromTitle(tab.title, copy)}
+            </span>
+            {tab.loading ? <i className="tab-spinner" /> : <StateDot state={browserTabTone(tab.status)} />}
+            {tab.closable ? (
+              <button
+                aria-label={copy.hideTab}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void closeTab(tab.id);
+                }}
+                title={copy.hideTab}
+                type="button"
+              >
+                <Icon name="close" />
+              </button>
+            ) : null}
+          </div>
+        ))}
+        <div className="browser-tab-drag draggable" />
+      </div>
+      <div className="browser-toolbar">
+        <div className="browser-history">
+          <IconButton
+            disabled={navigationLocked || !browser?.canGoBack}
+            icon="back"
+            label={copy.back}
+            onClick={() => void navigate("back")}
+          />
+          <IconButton
+            disabled={navigationLocked || !browser?.canGoForward}
+            icon="forward"
+            label={copy.forward}
+            onClick={() => void navigate("forward")}
+          />
+          <IconButton disabled={navigationLocked || !visible} icon="reload" label={copy.reload} onClick={() => void navigate("reload")} />
+        </div>
+        <div className="browser-address" title={browser?.url || copy.browserAddress}>
+          <Icon name="globe" />
+          <span>{formatBrowserAddress(browser?.url, copy)}</span>
+        </div>
+        <div className="browser-zoom-controls">
+          <IconButton icon="minus" label={copy.zoomOut} onClick={() => void zoom("out")} />
+          <button
+            aria-label={copy.zoomReset}
+            className="browser-zoom-reset"
+            onClick={() => void zoom("reset")}
+            title={copy.zoomReset}
+            type="button"
+          >
+            {Math.round((browser?.zoomFactor ?? 1) * 100)}%
+          </button>
+          <IconButton icon="plus" label={copy.zoomIn} onClick={() => void zoom("in")} />
+        </div>
+        {passkeyAvailable ? (
+          <button
+            className="toolbar-text-button"
+            disabled={passkeyDisabled}
+            title={passkeyBlocked ? operation?.message : copy.passkeyOpeningBody}
+            onClick={() => void (passkeyWaiting ? continuePasskeyLogin() : openPasskeyLogin())}
+            type="button"
+          >
+            {passkeyLabel}
+          </button>
+        ) : null}
+        <button className="toolbar-text-button" disabled={passkeyActive} onClick={() => void toggle()} type="button">
+          {visible ? copy.hideBrowser : copy.openChatgpt}
+        </button>
+        {browser?.loading ? <i className="browser-loading-line" /> : null}
+      </div>
+      {passkeyActive && visible ? (
+        <div className="passkey-login-guide" role="status">
+          <strong>{passkeyTitle}</strong>
+          <p>{passkeyBody}</p>
+        </div>
+      ) : null}
+      {selectedManualTab
+        && ["awaiting-user", "sent"].includes(selectedManualTab.manualState ?? "") ? (
+        <ManualTurnGuide
+          copy={copy}
+          onCancel={() => void closeTab(selectedManualTab.id)}
+          onCopy={() => void copyManualPrompt(selectedManualTab.id)}
+          onSent={() => void confirmManualSent(selectedManualTab.id)}
+          tab={selectedManualTab}
+        />
+      ) : null}
+      <div className="browser-viewport" ref={browserSlotRef}>
+        {!visible ? (
+          <div className="browser-empty">
+            <BrandMark />
+            <h1>{passkeyActive ? passkeyTitle : manualInteraction
+              ? copy.browserReady
+              : browser?.authenticated ? copy.noActiveTask : copy.stepAccount}</h1>
+            <p>{passkeyActive ? passkeyBody : manualInteraction
+              ? copy.stepAccountBody
+              : browser?.authenticated
+              ? copy.noActiveTaskBody
+              : copy.stepAccountBody}</p>
+            <div className="browser-empty-actions">
+              <PrimaryButton disabled={passkeyActive} onClick={() => void toggle()}>
+                {manualInteraction || browser?.authenticated ? copy.openChatgpt : copy.signIn}
+              </PrimaryButton>
+              {passkeyAvailable ? (
+                <SecondaryButton
+                  disabled={passkeyDisabled}
+                  onClick={passkeyWaiting ? continuePasskeyLogin : openPasskeyLogin}
+                >
+                  {passkeyLabel}
+                </SecondaryButton>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <div className="browser-underlay" aria-hidden="true">
+            <span>{copy.loading}</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ManualTurnGuide({
+  copy,
+  onCancel,
+  onCopy,
+  onSent,
+  tab,
+}: {
+  copy: Copy;
+  onCancel: () => void;
+  onCopy: () => void;
+  onSent: () => void;
+  tab: BrowserState["tabs"][number];
+}) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (tab.manualState !== "awaiting-user" || !tab.manualDeadlineAt) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [tab.manualDeadlineAt, tab.manualState]);
+  const deadline = tab.manualDeadlineAt ? Date.parse(tab.manualDeadlineAt) : Number.NaN;
+  const seconds = Number.isFinite(deadline) ? Math.max(0, Math.ceil((deadline - now) / 1_000)) : 0;
+  const waiting = tab.manualState === "awaiting-user";
+  const status = waiting
+    ? `${seconds} ${copy.manualPromptSeconds}`
+    : tab.manualState === "sent"
+      ? copy.manualPromptSent
+      : tab.manualState === "running"
+        ? copy.manualPromptRunning
+        : tab.manualState === "completed"
+          ? copy.complete
+          : copy.failed;
+  return (
+    <div className={`manual-turn-guide${waiting ? " is-waiting" : ""}`}>
+      <div>
+        <strong>{waiting ? copy.manualPromptTitle : copy.manualPromptWaiting}</strong>
+        {waiting ? <p>{copy.manualPromptInstruction}</p> : null}
+      </div>
+      <span className="manual-turn-status">{status}</span>
+      <div className="manual-turn-actions">
+        <SecondaryButton onClick={onCancel}>{copy.manualPromptCancel}</SecondaryButton>
+        <SecondaryButton disabled={!tab.canCopyPrompt} onClick={onCopy}>{copy.manualPromptCopy}</SecondaryButton>
+        <PrimaryButton disabled={!tab.canConfirmSent} onClick={onSent}>{copy.manualPromptSent}</PrimaryButton>
+      </div>
+    </div>
+  );
+}
+
+function SetupSurface({
+  activateBrowser,
+  browser,
+  copy,
+  devProfile,
+  operation,
+  setError,
+  showMcp,
+  snapshot,
+  updateState,
+}: {
+  activateBrowser: (show?: boolean) => Promise<void>;
+  browser: BrowserState | null;
+  copy: Copy;
+  devProfile: boolean;
+  operation: OperationState | null;
+  setError: (error: string | null) => void;
+  showMcp: () => void;
+  snapshot: LauncherSnapshot;
+  updateState: (state: LauncherState) => void;
+}) {
+  const [localBusy, setLocalBusy] = useState(false);
+  const manualInteraction = snapshot.state.browserInteractionMode === "manual";
+  const busy = localBusy
+    || operation?.status === "running"
+    || (!manualInteraction && (
+      browser?.status === "loading"
+      || browser?.status === "testing"
+      || browser?.status === "running"
+    ));
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setLocalBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setLocalBusy(false);
+    }
+  };
+
+  const openLogin = () => run(async () => {
+    await activateBrowser();
+    await api!.openLogin();
+  });
+  const smoke = () => run(async () => {
+    await activateBrowser();
+    await api!.smokeTest();
+    updateState((await api!.snapshot()).state);
+  });
+  const install = () => run(async () => {
+    await api!.setupCore();
+    updateState((await api!.snapshot()).state);
+  });
+  const setZeroRiskPro = (enabled: boolean) => run(async () => {
+    updateState(await api!.setZeroRiskPro(enabled));
+  });
+
+  const totalSteps = manualInteraction ? 1 : 3;
+  const completedSteps = (manualInteraction ? 0 : (browser?.authenticated ? 1 : 0) + (snapshot.smokePassed ? 1 : 0))
+    + (snapshot.state.coreSetupComplete ? 1 : 0);
+  const allStepsReady = completedSteps === totalSteps;
+
+  return (
+    <section className="content-surface setup-surface">
+      <div className="content-scroll">
+        <header className="setup-hero">
+          <div className="setup-hero-copy">
+            <div className="setup-hero-title-row">
+              <h1>{devProfile ? copy.devSetupTitle : copy.setupTitle}</h1>
+              {devProfile ? <span className="setup-hero-badge">{copy.devBadge}</span> : null}
+            </div>
+            <p>
+              {devProfile
+                ? copy.devSetupSubtitle
+                : manualInteraction ? copy.manualInteractionBody : copy.setupSubtitle}
+            </p>
+          </div>
+          <div className={`setup-hero-progress${allStepsReady ? " is-ready" : ""}`}>
+            <span className="setup-hero-dot" aria-hidden="true" />
+            <span>{completedSteps} / {totalSteps} Ready</span>
+          </div>
+        </header>
+
+        <div className={`setup-card-grid${manualInteraction ? " is-single" : ""}`}>
+          {!manualInteraction ? <>
+            <SetupRow
+              action={browser?.authenticated
+                ? copy.signedIn
+                : browser?.status === "loading" ? copy.checkingSignIn : copy.signIn}
+              complete={browser?.authenticated === true}
+              description={copy.stepAccountBody}
+              disabled={busy}
+              index={1}
+              onAction={openLogin}
+              primary={!browser?.authenticated}
+              title={copy.stepAccount}
+            />
+            <SetupRow
+              action={snapshot.smokePassed ? copy.smokePassed : copy.runSmoke}
+              complete={snapshot.smokePassed}
+              description={copy.stepSmokeBody}
+              disabled={busy || !browser?.authenticated}
+              index={2}
+              onAction={smoke}
+              primary={browser?.authenticated === true && !snapshot.smokePassed}
+              title={copy.stepSmoke}
+            />
+          </> : null}
+          <SetupRow
+            action={snapshot.state.coreSetupComplete
+              ? devProfile ? copy.devReinstall : copy.reinstall
+              : devProfile ? copy.devInstall : copy.install}
+            complete={snapshot.state.coreSetupComplete === true}
+            description={devProfile ? copy.devStepInstallBody : copy.stepInstallBody}
+            disabled={busy || (!snapshot.smokePassed && snapshot.state.coreSetupComplete !== true)}
+            index={manualInteraction ? 1 : 3}
+            onAction={install}
+            primary={(manualInteraction || snapshot.smokePassed) && !snapshot.state.coreSetupComplete}
+            repeatable
+            title={devProfile ? copy.devStepInstall : copy.stepInstall}
+            titleAction={manualInteraction ? (
+              <ZeroRiskModelMenu
+                busy={busy || snapshot.state.coreSetupComplete !== true}
+                copy={copy}
+                proEnabled={snapshot.state.zeroRiskProEnabled}
+                onChange={(enabled) => void setZeroRiskPro(enabled)}
+              />
+            ) : undefined}
+          />
+        </div>
+
+        {!devProfile && snapshot.state.codexRestartRequired ? (
+          <NoticeRow icon="alert" tone="warning">
+            {copy.restartCodex}
+          </NoticeRow>
+        ) : null}
+
+        <button
+          className="mcp-bridge-card"
+          disabled={!manualInteraction && !snapshot.state.coreSetupComplete}
+          onClick={showMcp}
+          type="button"
+        >
+          <McpMark />
+          <span className="mcp-bridge-copy">
+            <span className="mcp-bridge-title-row">
+              <strong>{devProfile ? copy.devMcpTitle : copy.mcpTitle}</strong>
+              <span className="mcp-bridge-tag">{manualInteraction ? copy.required : copy.optional}</span>
+            </span>
+            <small>{devProfile ? copy.devMcpBody : copy.mcpBody}</small>
+          </span>
+          <span className={`mcp-bridge-action${snapshot.state.mcpSetupComplete ? " is-ready" : ""}`}>
+            <span>{snapshot.state.mcpSetupComplete ? copy.mcpReady : copy.configureMcp}</span>
+            <Icon name="chevron" />
+          </span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function McpSurface({
+  copy,
+  devProfile,
+  interactionMode,
+  language,
+  onDone,
+  operation,
+  setError,
+  snapshot,
+  updateState,
+}: {
+  copy: Copy;
+  devProfile: boolean;
+  interactionMode: BrowserInteractionMode;
+  language: Language;
+  onDone: () => void;
+  operation: OperationState | null;
+  setError: (error: string | null) => void;
+  snapshot: LauncherSnapshot;
+  updateState: (state: LauncherState) => void;
+}) {
+  const configuringInactiveMode = interactionMode !== snapshot.state.browserInteractionMode;
+  const [step, setStep] = useState(
+    configuringInactiveMode ? 1 : Math.min(2, Math.max(1, snapshot.state.mcpGuideStep || 1)),
+  );
+  const [tunnelId, setTunnelId] = useState("");
+  const [runtimeKey, setRuntimeKey] = useState("");
+  const [credentialsConfigured, setCredentialsConfigured] = useState(
+    interactionMode === snapshot.state.browserInteractionMode
+      ? snapshot.mcpCredentialsConfigured
+      : false,
+  );
+  const [replacingCredentials, setReplacingCredentials] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void api!.snapshot().then((latest) => {
+      if (!cancelled) setCredentialsConfigured(
+        interactionMode === latest.state.browserInteractionMode && latest.mcpCredentialsConfigured,
+      );
+    }).catch((cause) => { if (!cancelled) setError(messageOf(cause)); });
+    return () => { cancelled = true; };
+  }, [interactionMode, setError]);
+  const [localBusy, setLocalBusy] = useState(false);
+  const busy = localBusy || operation?.status === "running";
+  const [doctor, setDoctor] = useState<DoctorReport | null>(null);
+  const verified = !configuringInactiveMode && snapshot.state.mcpSetupComplete === true;
+  const manualInteraction = interactionMode === "manual";
+  const steps = useMemo(() => [
+    { title: copy.mcpStepOne, body: copy.mcpStepOneBody },
+    { title: copy.mcpStepTwo, body: copy.mcpStepTwoBody },
+    {
+      title: copy.mcpStepThree,
+      body: manualInteraction ? copy.manualMcpStepThreeBody : copy.mcpStepThreeBody,
+    },
+  ], [copy, manualInteraction]);
+
+  const move = async (next: number) => {
+    setStep(next);
+    updateState(await api!.setMcpStep(next));
+  };
+  const safeMove = async (next: number) => {
+    if (busy) return;
+    setError(null);
+    try {
+      await move(next);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const openExternal = async (url: string) => {
+    setError(null);
+    try {
+      await api!.openExternal(url);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const install = async () => {
+    if (busy) return;
+    setLocalBusy(true);
+    setError(null);
+    try {
+      if (credentialsConfigured && !replacingCredentials) {
+        const latest = await api!.snapshot();
+        const available = interactionMode === latest.state.browserInteractionMode
+          && latest.mcpCredentialsConfigured;
+        setCredentialsConfigured(available);
+        if (!available) return;
+      }
+      await api!.setupMcp({
+        interactionMode,
+        ...(credentialsConfigured && !replacingCredentials
+          ? { replace: false }
+          : { tunnelId, runtimeKey, replace: true }),
+      });
+      setRuntimeKey("");
+      setTunnelId("");
+      setCredentialsConfigured(true);
+      setReplacingCredentials(false);
+      updateState((await api!.snapshot()).state);
+      await move(2);
+    } catch (cause) {
+      setError(messageOf(cause));
+      try {
+        const latest = await api!.snapshot();
+        setCredentialsConfigured(interactionMode === latest.state.browserInteractionMode
+          && latest.mcpCredentialsConfigured);
+      } catch { /* Keep the original setup error visible if the runtime cannot be inspected. */ }
+    } finally {
+      setLocalBusy(false);
+    }
+  };
+  const verify = async () => {
+    if (busy) return;
+    setLocalBusy(true);
+    setError(null);
+    setDoctor(null);
+    try {
+      setDoctor(await api!.verifyMcp());
+      updateState((await api!.snapshot()).state);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setLocalBusy(false);
+    }
+  };
+
+  const railSteps = [
+    { stepIndex: 1, num: 1, title: "01  Tunnel & Bridge" },
+    { stepIndex: 2, num: 2, title: "02  ChatGPT Plugin" },
+  ];
+  return (
+    <section className="content-surface mcp-surface">
+      <div className="content-scroll">
+        {!manualInteraction && !configuringInactiveMode && !snapshot.state.coreSetupComplete ? (
+          <NoticeRow icon="setup" tone="warning">{copy.mcpSetupRequired}</NoticeRow>
+        ) : null}
+
+        <div className="mcp-split-shell">
+          <aside className="mcp-rail" aria-label={`${step} / 2`}>
+            <div className="mcp-rail-eyebrow">MCP PIPELINE</div>
+            <div className="mcp-rail-steps">
+              {railSteps.map((item) => {
+                const isComplete = item.stepIndex < step || (item.stepIndex === 2 && verified);
+                const isActive = item.stepIndex === step;
+                return (
+                  <button
+                    className={`mcp-rail-step${isActive ? " is-active" : ""}${isComplete ? " is-complete" : ""}`}
+                    aria-current={isActive ? "step" : undefined}
+                    disabled={busy || item.stepIndex > step}
+                    key={item.title}
+                    onClick={() => void safeMove(item.stepIndex)}
+                    type="button"
+                  >
+                    <span className="mcp-rail-icon">
+                      {isComplete ? <Icon name="check" /> : item.num}
+                    </span>
+                    <span className="mcp-rail-copy">
+                      <strong>{item.title}</strong>
+                      <small>{isComplete ? "Ready" : isActive ? "Current step" : "Locked"}</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {step === 2 ? (
+              <div className="mcp-rail-footer">
+                <PrimaryButton disabled={busy} onClick={() => void verify()}>
+                  {busy
+                    ? operation?.name === "mcp-verification" && operation.status === "running"
+                      ? localizeRuntimeMessage(copy, operation.message, undefined, language)
+                      : copy.running
+                    : copy.verifyRuntime}
+                </PrimaryButton>
+              </div>
+            ) : null}
+          </aside>
+
+          <section className="mcp-workspace" key={step}>
+            <header className="mcp-workspace-header">
+              <div>
+                <h2>{steps[step]!.title}</h2>
+                <p>{step === 2 ? (devProfile ? copy.devMcpSubtitle : copy.mcpSubtitle) : steps[step]!.body}</p>
+              </div>
+              {step === 2 ? (
+                <SecondaryButton
+                  icon="external"
+                  onClick={() => void (async () => {
+                    setError(null);
+                    try {
+                      await api!.openExternal(snapshot.urls.connectors);
+                    } catch (cause) {
+                      setError(messageOf(cause));
+                    }
+                  })()}
+                >
+                  {copy.openConnectors}
+                </SecondaryButton>
+              ) : null}
+            </header>
+
+            <div className="mcp-workspace-body">
+              {step === 1 ? (
+                <div className="inline-actions">
+                  <SecondaryButton icon="external" onClick={() => void openExternal(snapshot.urls.tunnels)}>
+                    {copy.openTunnels}
+                  </SecondaryButton>
+                  <SecondaryButton icon="external" onClick={() => void openExternal(snapshot.urls.keys)}>
+                    {copy.openKeys}
+                  </SecondaryButton>
+                </div>
+              ) : null}
+              {step === 1 ? (
+                credentialsConfigured && !replacingCredentials ? (
+                  <div className="saved-credentials">
+                    <NoticeRow icon="check" tone="success">
+                      <span>
+                        <strong>{copy.credentialsConfigured}</strong>
+                        <small>{copy.credentialsConfiguredBody}</small>
+                      </span>
+                    </NoticeRow>
+                    <button
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => setReplacingCredentials(true)}
+                      type="button"
+                    >
+                      {copy.replaceCredentials}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="field-list">
+                    <FieldRow label={copy.tunnelId}>
+                      <input
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        onChange={(event) => setTunnelId(event.target.value)}
+                        placeholder="tunnel_…"
+                        spellCheck={false}
+                        value={tunnelId}
+                      />
+                    </FieldRow>
+                    <FieldRow label={copy.runtimeKey}>
+                      <input
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        onChange={(event) => setRuntimeKey(event.target.value)}
+                        placeholder="sk-…"
+                        spellCheck={false}
+                        type="password"
+                        value={runtimeKey}
+                      />
+                    </FieldRow>
+                    {credentialsConfigured ? (
+                      <button
+                        className="text-button keep-credentials"
+                        disabled={busy}
+                        onClick={() => {
+                          setTunnelId("");
+                          setRuntimeKey("");
+                          setReplacingCredentials(false);
+                        }}
+                        type="button"
+                      >
+                        {copy.keepCredentials}
+                      </button>
+                    ) : null}
+                  </div>
+                )
+              ) : null}
+              {step === 1 ? (
+                <p className="mcp-step-two-hint">
+                  {manualInteraction || configuringInactiveMode || snapshot.state.coreSetupComplete
+                    ? copy.mcpStepTwoHint
+                    : copy.mcpSetupRequired}
+                </p>
+              ) : null}
+              {step === 2 ? (
+                <div className="connector-actions">
+                  <div className="mcp-spec-grid">
+                    <div className="mcp-spec-card">
+                      <span>CONNECTOR TYPE</span>
+                      <strong>Tunnel</strong>
+                    </div>
+                    <div className="mcp-spec-card">
+                      <span>AUTHENTICATION</span>
+                      <strong>None</strong>
+                    </div>
+                    <div className="mcp-spec-card">
+                      <span>PERMISSIONS</span>
+                      <strong>Allow all actions</strong>
+                    </div>
+                    <div className="mcp-spec-card is-accent">
+                      <span>{copy.connectorName.toUpperCase()}</span>
+                      <code>{snapshot.connectorNames[interactionMode]}</code>
+                    </div>
+                  </div>
+                  <NoticeRow icon="alert" tone="warning">
+                    {manualInteraction
+                      ? copy.manualConnectorNotice
+                      : devProfile ? copy.devConnectorIsolationNotice : copy.connectorMigrationNotice}
+                  </NoticeRow>
+                  {doctor ? <DoctorSummary copy={copy} language={language} report={doctor} /> : null}
+                </div>
+              ) : null}
+            </div>
+
+            <footer className="mcp-workspace-footer">
+              <button className="text-button" disabled={step <= 1 || busy} onClick={() => void safeMove(1)} type="button">
+                {copy.previous}
+              </button>
+              <div className="mcp-workspace-footer-actions">
+                {step === 1 ? (
+                  <PrimaryButton
+                    disabled={
+                      busy
+                      || (!manualInteraction && !configuringInactiveMode && !snapshot.state.coreSetupComplete)
+                      || ((!credentialsConfigured || replacingCredentials) && (!tunnelId || !runtimeKey))
+                    }
+                    onClick={() => void install()}
+                  >
+                    {busy ? copy.running : credentialsConfigured && !replacingCredentials ? copy.reconnect : copy.connect}
+                  </PrimaryButton>
+                ) : null}
+                {step === 2 ? (
+                  <SecondaryButton disabled={busy} onClick={() => onDone()}>
+                    {copy.done}
+                  </SecondaryButton>
+                ) : null}
+              </div>
+            </footer>
+          </section>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ActivitySurface({
+  copy,
+  language,
+  logs,
+  browser,
+  openTab,
+  setError,
+}: {
+  copy: Copy;
+  language: Language;
+  logs: LogRecord[];
+  browser: BrowserState | null;
+  openTab: (id: string) => Promise<void>;
+  setError: (error: string | null) => void;
+}) {
+  const [now, setNow] = useState(Date.now);
+  const hasActiveTasks = browser?.tabs.some(tab => tab.status === "running") === true;
+  useEffect(() => {
+    if (!hasActiveTasks) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const syncClock = () => {
+      clearInterval(timer);
+      if (document.hidden) return;
+      setNow(Date.now());
+      timer = setInterval(() => setNow(Date.now()), 1_000);
+    };
+    syncClock();
+    document.addEventListener("visibilitychange", syncClock);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", syncClock);
+    };
+  }, [hasActiveTasks]);
+  const states = {
+    preparing: copy.activityPreparing, sending: copy.activitySending, chatgpt: copy.activityChatgpt,
+    tools: copy.activityTools, approval: copy.activityApproval, unknown: copy.activityUnknown,
+    stale: copy.activityStale, "sign-in": copy.stepAccount,
+  };
+  const tasks = (browser?.tabs ?? []).flatMap(tab => {
+    const activity = describeTurnActivity(tab, now);
+    return activity ? [{ tab, activity }] : [];
+  });
+  const duration = (ms: number) => {
+    const seconds = Math.floor(ms / 1_000);
+    return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  };
+  return (
+    <section className="content-surface activity-surface">
+      <div className="content-scroll">
+        <header className="setup-hero">
+          <div className="setup-hero-copy">
+            <div className="setup-hero-title-row">
+              <h1>{copy.activityTitle}</h1>
+            </div>
+            <p>{copy.activitySubtitle}</p>
+          </div>
+          <div className="activity-hero-metrics">
+            <span className={`setup-hero-progress${tasks.length > 0 ? " is-ready" : ""}`}>
+              <span className="setup-hero-dot" aria-hidden="true" />
+              <span>{tasks.length} Active</span>
+            </span>
+            <SecondaryButton
+              icon="external"
+              onClick={() => void api!.exportLogs().catch((cause) => setError(messageOf(cause)))}
+            >
+              {copy.exportSafeLog}
+            </SecondaryButton>
+          </div>
+        </header>
+
+        {tasks.length > 0 ? (
+          <section className="activity-tasks" aria-label={copy.activityTasks}>
+            <div className="section-heading"><span>{copy.activityTasks}</span></div>
+            <div className="activity-task-grid">
+              {tasks.map(({ tab, activity }) => (
+                <article className="activity-task" key={tab.id}>
+                  <StateDot state={activity.state === "sign-in" ? "error" : ["unknown", "stale"].includes(activity.state) ? "idle" : "busy"} />
+                  <div className="activity-task-detail">
+                    <span className="activity-task-title">{browserTabTitleFromTitle(tab.title, copy)}</span>
+                    <strong>{states[activity.state]}</strong>
+                    <span className="activity-task-time">
+                      {activity.elapsedMs !== null && activity.state !== "unknown"
+                        ? copy.activityElapsed.replace("{time}", duration(activity.elapsedMs))
+                        : activity.ageMs !== null ? copy.activityObserved.replace("{time}", duration(activity.ageMs)) : null}
+                    </span>
+                  </div>
+                  <SecondaryButton onClick={() => void openTab(tab.id).catch(cause => setError(messageOf(cause)))}>
+                    {copy.openChatgpt}
+                  </SecondaryButton>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        <div className="section-heading activity-heading">
+          <span>{copy.recentActivity} ({logs.length})</span>
+        </div>
+        <div className="activity-table">
+          {logs.length === 0 ? (
+            <div className="surface-empty">
+              <Icon name="logs" />
+              <span>{copy.noLogs}</span>
+            </div>
+          ) : null}
+          {[...logs].reverse().map((record, index) => (
+            <div className="activity-row" key={`${record.at}-${record.event}-${index}`}>
+              <StateDot state={record.level === "error" ? "error" : record.level === "warning" ? "busy" : "ready"} />
+              <div>
+                <strong>{humanEvent(record.event)}</strong>
+                <span>{logDetail(record.detail)}</span>
+              </div>
+              <time>{formatTime(record.at, language)}</time>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SettingsSurface({
+  configureInteractionMode,
+  copy,
+  devProfile,
+  language,
+  setError,
+  snapshot,
+  updateState,
+}: {
+  configureInteractionMode: (mode: BrowserInteractionMode) => void;
+  copy: Copy;
+  devProfile: boolean;
+  language: Language;
+  setError: (error: string | null) => void;
+  snapshot: LauncherSnapshot;
+  updateState: (state: LauncherState) => void;
+}) {
+  const [doctor, setDoctor] = useState<DoctorReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [turnsCancelled, setTurnsCancelled] = useState(false);
+  const [integrationRemoved, setIntegrationRemoved] = useState(false);
+  const [confirmBrowserReset, setConfirmBrowserReset] = useState(false);
+  const [browserDataReset, setBrowserDataReset] = useState(false);
+  const [sleeping, setSleeping] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (devProfile || !snapshot.state.coreSetupComplete) return;
+    let cancelled = false;
+    void api!.getSleepStatus().then(result => {
+      if (!cancelled) setSleeping(result.sleeping);
+    }).catch(cause => { if (!cancelled) setError(messageOf(cause)); });
+    return () => { cancelled = true; };
+  }, [devProfile, snapshot.state.coreSetupComplete, setError]);
+  const toggleSleep = async () => {
+    if (sleeping === null || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api!.setSleeping(!sleeping);
+      setSleeping(result.sleeping);
+      updateState((await api!.snapshot()).state);
+    } catch (cause) {
+      setError(messageOf(cause));
+      try { setSleeping((await api!.getSleepStatus()).sleeping); } catch { setSleeping(null); }
+    } finally { setBusy(false); }
+  };
+  const currentPluginName = snapshot.connectorNames[snapshot.state.browserInteractionMode];
+  const [nameSuffix, setNameSuffix] = useState(currentPluginName.slice("Fame Codex ".length));
+  const [confirmNameChange, setConfirmNameChange] = useState(false);
+  const proposedName = `Fame Codex ${nameSuffix.trim()}`;
+  useEffect(() => {
+    setNameSuffix(currentPluginName.slice("Fame Codex ".length));
+    setConfirmNameChange(false);
+  }, [currentPluginName]);
+  const changePluginName = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setConnectorNameSuffix(nameSuffix.trim()));
+      setConfirmNameChange(false);
+      configureInteractionMode(snapshot.state.browserInteractionMode);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const [languageChanged, setLanguageChanged] = useState(false);
+  const updateLanguage = async (next: Language) => {
+    try {
+      updateState(await api!.setLanguage(next));
+      if (next !== language) setLanguageChanged(true);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  };
+  const runDoctor = async () => {
+    setBusy(true);
+    try {
+      setDoctor(await api!.doctor());
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancelTurns = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api!.cancelTurns();
+      setTurnsCancelled(true);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setBiggerContext = async (enabled: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setBiggerContext(enabled));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setComposerPredictions = async (enabled: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setComposerPredictions(enabled));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setSkillAttachments = async (enabled: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setSkillAttachments(enabled));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setAutoApproveToolCalls = async (enabled: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setAutoApproveToolCalls(enabled));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const changeTrustedCodexHomes = async (action: "select" | "clear") => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await (action === "select" ? api!.selectTrustedCodexHome() : api!.clearTrustedCodexHomes()));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setFreshConversationPerTurn = async (enabled: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setFreshConversationPerTurn(enabled));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setTemporaryChats = async (enabled: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      updateState(await api!.setTemporaryChats(enabled));
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setInteractionMode = async (mode: BrowserInteractionMode) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api!.setBrowserInteractionMode(mode);
+      updateState(result.state);
+      if (result.credentialsRequired) configureInteractionMode(result.targetMode);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const uninstallIntegration = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api!.uninstallIntegration();
+      if (!result.cancelled) {
+        updateState(result.state);
+        setIntegrationRemoved(true);
+      }
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const resetEmbeddedBrowserData = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api!.resetEmbeddedBrowserData();
+      setBrowserDataReset(true);
+      setConfirmBrowserReset(false);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ContentSurface narrow title={devProfile ? copy.devSettingsTitle : copy.settingsTitle}>
+      <div className="settings-list">
+        <SettingRow body={languageChanged ? copy.embeddedBrowserLanguageHint : undefined} label={copy.language}>
+          <LanguageMenu copy={copy} language={language} onChange={(next) => void updateLanguage(next)} />
+        </SettingRow>
+        {!devProfile && snapshot.state.coreSetupComplete ? (
+          <SettingRow label={copy.sleepTitle} body={sleeping ? copy.sleepingBody : copy.sleepBody}>
+            <SecondaryButton disabled={busy || sleeping === null || integrationRemoved} onClick={() => void toggleSleep()}>
+              {busy ? copy.running : sleeping ? copy.wake : copy.sleep}
+            </SecondaryButton>
+          </SettingRow>
+        ) : null}
+        {!devProfile ? <SettingRow body={copy.launchAtLoginBody} flushAfter label={copy.launchAtLogin}>
+          <Switch
+            checked={snapshot.state.autoStart}
+            onChange={(checked) => void api!.setAutostart(checked)
+              .then((result) => updateState(result.state))
+              .catch((cause) => setError(messageOf(cause)))}
+          />
+        </SettingRow> : null}
+        <InteractionModePicker
+          copy={copy}
+          disabled={busy}
+          mode={snapshot.state.browserInteractionMode}
+          onChange={(mode) => void setInteractionMode(mode)}
+        />
+        <div className="plugin-name-setting">
+          <SettingRow body={copy.pluginNameBody} label={copy.pluginName}>
+            <div className="plugin-name-input">
+              <span aria-hidden="true">Fame Codex</span>
+              <input
+                aria-label={copy.pluginName}
+                disabled={busy || !snapshot.state.coreSetupComplete}
+                maxLength={69}
+                onChange={event => { setNameSuffix(event.target.value); setConfirmNameChange(false); }}
+                value={nameSuffix}
+              />
+            </div>
+          </SettingRow>
+          <code>{proposedName}</code>
+          {confirmNameChange ? <>
+            <p>{copy.pluginNameWarning}</p>
+            <div className="manual-turn-actions">
+              <SecondaryButton disabled={busy} onClick={() => setConfirmNameChange(false)}>{copy.previous}</SecondaryButton>
+              <PrimaryButton disabled={busy} onClick={() => void changePluginName()}>{copy.pluginNameConfirm}</PrimaryButton>
+            </div>
+          </> : <SecondaryButton
+            disabled={busy || !snapshot.state.coreSetupComplete || !nameSuffix.trim() || proposedName === currentPluginName}
+            onClick={() => setConfirmNameChange(true)}
+          >{copy.pluginNameChange}</SecondaryButton>}
+        </div>
+        <SettingRow body={devProfile ? copy.devKeepRunningBody : copy.keepRunningOnCloseBody} label={copy.keepRunningOnClose}>
+          <Switch
+            checked={snapshot.state.keepRunningOnClose}
+            onChange={(checked) => void api!.setPreference("keepRunningOnClose", checked)
+              .then(updateState)
+              .catch((cause) => setError(messageOf(cause)))}
+          />
+        </SettingRow>
+        <SettingRow body={copy.showDuringTurnsBody} label={copy.showDuringTurns}>
+          <Switch
+            checked={snapshot.state.showBrowserDuringTurns}
+            disabled={snapshot.state.browserInteractionMode === "manual"}
+            onChange={(checked) => void api!.setPreference("showBrowserDuringTurns", checked)
+              .then(updateState)
+              .catch((cause) => setError(messageOf(cause)))}
+          />
+        </SettingRow>
+      </div>
+      {api?.getAiPassStatus ? <AiPassSettings api={api} language={language} /> : null}
+      <UpdatesSettings api={api!} includeBeta={snapshot.state.includePrereleaseUpdates} language={language} updateState={updateState} version={snapshot.version} />
+      {!devProfile ? <ModelsSettings api={api!} enabled={snapshot.state.coreSetupComplete === true && !busy}
+        automatic={snapshot.state.browserInteractionMode === "automatic"} /> : null}
+      <details className="advanced-settings">
+        <summary>{copy.advancedSettings}</summary>
+        <div className="settings-list">
+        <SettingRow
+          body={snapshot.state.browserInteractionMode === "manual"
+            ? copy.manualBiggerContextUnavailable
+            : copy.biggerContextBody}
+          label={copy.biggerContext}
+        >
+          <Switch
+            checked={snapshot.state.experimentalBiggerContext}
+            disabled={busy
+              || snapshot.state.browserInteractionMode === "manual"
+              || (snapshot.state.biggerContextAvailable !== true && !snapshot.state.experimentalBiggerContext)
+              || snapshot.state.coreSetupComplete !== true}
+            onChange={(checked) => void setBiggerContext(checked)}
+          />
+        </SettingRow>
+        <SettingRow body={copy.composerPredictionsBody} label={copy.composerPredictions}>
+          <Switch
+            checked={snapshot.state.composerPredictionsEnabled}
+            disabled={busy || !snapshot.state.coreSetupComplete}
+            onChange={(checked) => void setComposerPredictions(checked)}
+          />
+        </SettingRow>
+        <SettingRow body={snapshot.state.browserInteractionMode === "manual"
+          ? copy.manualSkillAttachmentsUnavailable : copy.skillAttachmentsBody} label={copy.skillAttachments}>
+          <Switch
+            checked={snapshot.state.experimentalSkillAttachments}
+            disabled={busy || snapshot.state.browserInteractionMode === "manual" || !snapshot.state.coreSetupComplete}
+            onChange={(checked) => void setSkillAttachments(checked)}
+          />
+        </SettingRow>
+        <SettingRow body={snapshot.state.browserInteractionMode === "manual"
+          ? copy.manualFreshConversationUnavailable : copy.freshConversationBody} label={copy.freshConversation}>
+          <Switch
+            checked={snapshot.state.experimentalFreshConversationPerTurn}
+            disabled={busy || snapshot.state.browserInteractionMode === "manual" || snapshot.state.coreSetupComplete !== true}
+            onChange={(checked) => void setFreshConversationPerTurn(checked)}
+          />
+        </SettingRow>
+        <SettingRow body={snapshot.state.browserInteractionMode === "manual"
+          ? copy.manualAutoApproveUnavailable : copy.autoApproveToolsBody} label={copy.autoApproveTools}>
+          <Switch
+            checked={snapshot.state.browserInteractionMode !== "manual" && snapshot.state.autoApproveToolCalls}
+            disabled={busy || snapshot.state.browserInteractionMode === "manual" || !snapshot.state.coreSetupComplete}
+            onChange={(checked) => void setAutoApproveToolCalls(checked)}
+          />
+        </SettingRow>
+        {!devProfile ? <div className="plugin-name-setting">
+          <SettingRow body={copy.trustedCodexHomesBody} label={copy.trustedCodexHomes}>
+            <div className="manual-turn-actions">
+              <SecondaryButton disabled={busy || snapshot.state.trustedCodexHomes.length >= 7} onClick={() => void changeTrustedCodexHomes("select")}>
+                {copy.trustedCodexHomesAdd}
+              </SecondaryButton>
+              {snapshot.state.trustedCodexHomes.length ? (
+                <SecondaryButton disabled={busy} onClick={() => void changeTrustedCodexHomes("clear")}>
+                  {copy.trustedCodexHomesClear}
+                </SecondaryButton>
+              ) : null}
+            </div>
+          </SettingRow>
+          {snapshot.state.trustedCodexHomes.map(home => <code key={home}>{home}</code>)}
+        </div> : null}
+        <SettingRow body={copy.temporaryChatsBody} label={copy.temporaryChats}>
+          <Switch
+            checked={snapshot.state.useTemporaryChats}
+            disabled={busy || snapshot.state.coreSetupComplete !== true}
+            onChange={(checked) => void setTemporaryChats(checked)}
+          />
+        </SettingRow>
+        <SettingRow
+          body={confirmBrowserReset ? copy.embeddedBrowserResetConfirm
+            : browserDataReset ? copy.embeddedBrowserResetSuccess : copy.embeddedBrowserResetBody}
+          label={copy.embeddedBrowserReset}
+        >
+          {confirmBrowserReset ? (
+            <div className="manual-turn-actions">
+              <SecondaryButton disabled={busy} onClick={() => setConfirmBrowserReset(false)}>{copy.close}</SecondaryButton>
+              <PrimaryButton disabled={busy} onClick={() => void resetEmbeddedBrowserData()}>{copy.reset}</PrimaryButton>
+            </div>
+          ) : (
+            <SecondaryButton disabled={busy} onClick={() => { setBrowserDataReset(false); setConfirmBrowserReset(true); }}>
+              {copy.reset}
+            </SecondaryButton>
+          )}
+        </SettingRow>
+      </div>
+      </details>
+
+      {!devProfile && snapshot.state.codexRestartRequired ? (
+        <NoticeRow icon="alert" tone="warning">
+          {copy.restartCodex}
+        </NoticeRow>
+      ) : null}
+
+      <SectionHeading label={copy.diagnostics} spaced />
+      <button className="diagnostic-row" disabled={busy} onClick={() => void runDoctor()} type="button">
+        <Icon name="activity" />
+        <span>
+          <strong>{copy.runDoctor}</strong>
+          <small>{doctor ? (doctor.ok ? copy.healthy : copy.needsAttention) : copy.status}</small>
+        </span>
+        <Icon name="chevron" />
+      </button>
+      {!devProfile ? <button className="diagnostic-row" disabled={busy} onClick={() => void cancelTurns()} type="button">
+        <Icon name="close" />
+        <span>
+          <strong>{copy.cancelTurns}</strong>
+          <small>{turnsCancelled ? copy.turnsCancelled : copy.cancelTurnsBody}</small>
+        </span>
+        <Icon name="chevron" />
+      </button> : null}
+      {!devProfile ? <button className="diagnostic-row" disabled={busy} onClick={() => void uninstallIntegration()} type="button">
+        <Icon name="close" />
+        <span>
+          <strong>{copy.uninstallIntegration}</strong>
+          <small>{integrationRemoved ? copy.integrationRemoved : copy.uninstallIntegrationBody}</small>
+        </span>
+        <Icon name="chevron" />
+      </button> : null}
+      {doctor ? <DoctorSummary copy={copy} language={language} report={doctor} /> : null}
+
+      <div className="about-row">
+        <BrandMark small />
+        <span>
+          <strong>{copy.product}</strong>
+          <small>
+            {devProfile ? `${copy.devBadge} · ${snapshot.profilePaths.coreHome} · ` : ""}
+            {platformLabel(snapshot.platform)} · v{snapshot.version}
+          </small>
+        </span>
+      </div>
+    </ContentSurface>
+  );
+}
+
+function ContentSurface({
+  children,
+  eyebrow,
+  fit = false,
+  narrow = false,
+  subtitle,
+  title,
+}: {
+  children: ReactNode;
+  eyebrow?: string;
+  fit?: boolean;
+  narrow?: boolean;
+  subtitle?: string;
+  title: string;
+}) {
+  return (
+    <section className="content-surface">
+      <div className={`content-scroll${narrow ? " is-narrow" : ""}${fit ? " is-fit" : ""}`}>
+        <header className="surface-header">
+          {eyebrow ? <span>{eyebrow}</span> : null}
+          <h1>{title}</h1>
+          {subtitle ? <p>{subtitle}</p> : null}
+        </header>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function SetupRow({
+  action,
+  complete,
+  description,
+  disabled,
+  index,
+  onAction,
+  onSecondaryAction,
+  primary = false,
+  repeatable = false,
+  secondaryAction,
+  secondaryDisabled = false,
+  title,
+  titleAction,
+}: {
+  action: string;
+  complete: boolean;
+  description: string;
+  disabled: boolean;
+  index: number;
+  onAction: () => void;
+  onSecondaryAction?: () => void;
+  primary?: boolean;
+  repeatable?: boolean;
+  secondaryAction?: string;
+  secondaryDisabled?: boolean;
+  title: string;
+  titleAction?: ReactNode;
+}) {
+  const stepLabel = `STEP 0${index}`;
+  return (
+    <div className={`setup-card${complete ? " is-complete" : ""}${primary ? " is-active" : ""}`}>
+      <div className="setup-card-top">
+        <span className="setup-card-step">{stepLabel}</span>
+        <span className={`setup-card-pill${complete ? " is-complete" : primary ? " is-active" : ""}`}>
+          {complete ? <Icon name="check" /> : null}
+          <span>{complete ? "Ready" : primary ? "Next" : "Pending"}</span>
+        </span>
+      </div>
+      <div className="setup-card-body">
+        <div className="setup-row-heading">
+          <strong>{title}</strong>
+          {titleAction}
+        </div>
+        <p>{description}</p>
+      </div>
+      <div className="setup-card-actions">
+        {secondaryAction && onSecondaryAction ? (
+          <SecondaryButton disabled={secondaryDisabled || complete} onClick={onSecondaryAction}>
+            {secondaryAction}
+          </SecondaryButton>
+        ) : null}
+        <button
+          className={primary && !complete ? "button-primary" : "button-secondary"}
+          disabled={disabled || (complete && !repeatable)}
+          onClick={onAction}
+          type="button"
+        >
+          {action}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ZeroRiskModelMenu({
+  busy,
+  copy,
+  onChange,
+  proEnabled,
+}: {
+  busy: boolean;
+  copy: Copy;
+  onChange: (enabled: boolean) => void;
+  proEnabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const choose = (enabled: boolean) => {
+    setOpen(false);
+    if (enabled !== proEnabled) onChange(enabled);
+  };
+
+  return (
+    <div
+      className={`zero-risk-model-menu${open ? " is-open" : ""}`}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setOpen(false);
+      }}
+    >
+      <button
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={copy.zeroRiskModelSettings}
+        className="zero-risk-model-trigger"
+        disabled={busy}
+        onClick={() => setOpen((current) => !current)}
+        title={copy.zeroRiskModelSettings}
+        type="button"
+      >
+        <Icon name="settings" />
+      </button>
+      {open ? (
+        <>
+          <button
+            aria-label={`${copy.close}: ${copy.zeroRiskModelSettings}`}
+            className="zero-risk-model-scrim"
+            onClick={() => setOpen(false)}
+            type="button"
+          />
+          <div
+            aria-label={copy.zeroRiskModelSettings}
+            className="zero-risk-model-panel"
+            role="radiogroup"
+          >
+            <p>{copy.zeroRiskModelSettingsBody}</p>
+            <div className="zero-risk-model-option-row">
+              <button
+                aria-checked={!proEnabled}
+                className={!proEnabled ? "is-selected" : ""}
+                onClick={() => choose(false)}
+                role="radio"
+                type="button"
+              >
+                {!proEnabled ? <span className="zero-risk-model-radio"><Icon name="check" /></span> : null}
+                <span>
+                  <strong>{copy.zeroRiskDefaultProfile}</strong>
+                  <small>{copy.zeroRiskDefaultProfileBody}</small>
+                </span>
+              </button>
+            </div>
+            <div className="zero-risk-model-option-row has-info">
+              <button
+                aria-checked={proEnabled}
+                className={proEnabled ? "is-selected" : ""}
+                onClick={() => choose(true)}
+                role="radio"
+                type="button"
+              >
+                {proEnabled ? <span className="zero-risk-model-radio"><Icon name="check" /></span> : null}
+                <span>
+                  <strong>{copy.zeroRiskProProfile}</strong>
+                  <small>{copy.zeroRiskProProfileBody}</small>
+                </span>
+              </button>
+              <span
+                aria-label={copy.zeroRiskProProfileInfo}
+                className="zero-risk-model-info"
+                role="img"
+                tabIndex={0}
+              >
+                <Icon name="info" />
+                <span className="zero-risk-model-tooltip" role="tooltip">
+                  {copy.zeroRiskProProfileInfo}
+                </span>
+              </span>
+            </div>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function SectionHeading({ label, meta, spaced = false }: { label: string; meta?: string; spaced?: boolean }) {
+  return (
+    <div className={`section-heading${spaced ? " is-spaced" : ""}`}>
+      <span>{label}</span>
+      {meta ? <small>{meta}</small> : null}
+    </div>
+  );
+}
+
+function NoticeRow({
+  children,
+  icon,
+  tone,
+}: {
+  children: ReactNode;
+  icon: IconName;
+  tone: "warning" | "success";
+}) {
+  return (
+    <div className={`notice-row tone-${tone}`}>
+      <Icon name={icon} />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+function InteractionModePicker({
+  className,
+  copy,
+  disabled,
+  mode,
+  onChange,
+}: {
+  className?: string;
+  copy: Copy;
+  disabled: boolean;
+  mode: BrowserInteractionMode;
+  onChange: (mode: BrowserInteractionMode) => void;
+}) {
+  return (
+    <div
+      aria-label={copy.interactionMode}
+      className={`interaction-mode-picker${className ? ` ${className}` : ""}`}
+      role="radiogroup"
+    >
+      <button
+        aria-checked={mode === "automatic"}
+        className={mode === "automatic" ? "is-selected" : ""}
+        disabled={disabled}
+        onClick={() => onChange("automatic")}
+        role="radio"
+        type="button"
+      >
+        {mode === "automatic" ? (
+          <span className="interaction-mode-check"><Icon name="check" /></span>
+        ) : null}
+        <span>
+          <strong>{copy.automaticInteraction}</strong>
+          <small>{copy.automaticInteractionBody}</small>
+        </span>
+      </button>
+      <button
+        aria-checked={mode === "manual"}
+        className={mode === "manual" ? "is-selected" : ""}
+        disabled={disabled}
+        onClick={() => onChange("manual")}
+        role="radio"
+        type="button"
+      >
+        {mode === "manual" ? (
+          <span className="interaction-mode-check"><Icon name="check" /></span>
+        ) : null}
+        <span>
+          <strong>{copy.manualInteraction}</strong>
+          <small>{copy.manualInteractionBody}</small>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function SettingRow({
+  body,
+  children,
+  flushAfter = false,
+  label,
+}: {
+  body?: string;
+  children: ReactNode;
+  flushAfter?: boolean;
+  label: string;
+}) {
+  return (
+    <div className={`setting-row${flushAfter ? " is-flush-after" : ""}`}>
+      <div>
+        <strong>{label}</strong>
+        {body && <p>{body}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function FieldRow({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <label className="field-row">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function DoctorSummary({ copy, language, report }: { copy: Copy; language: Language; report: DoctorReport }) {
+  const visibleChecks = report.ok
+    ? report.checks.slice(-6)
+    : report.checks.filter((check) => check.status !== "ok");
+  return (
+    <div className={`doctor-summary${report.ok ? " is-healthy" : ""}`}>
+      <header>
+        <Icon name={report.ok ? "check" : "activity"} />
+        <strong>{report.ok ? copy.healthy : copy.needsAttention}</strong>
+      </header>
+      <div>
+        {visibleChecks.map((check) => (
+          <p key={check.id}>
+            <StateDot state={check.status === "ok" ? "ready" : check.status === "warning" ? "busy" : "error"} />
+            <span>{localizeRuntimeMessage(copy, check.message, check.id, language)}</span>
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function WelcomeOption({
+  active,
+  label,
+  marker,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  marker: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      aria-checked={active}
+      className={`welcome-option${active ? " is-active" : ""}`}
+      onClick={onClick}
+      role="radio"
+      type="button"
+    >
+      <span>{marker}</span>
+      <strong>{label}</strong>
+      {active ? <Icon name="check" /> : null}
+    </button>
+  );
+}
+
+function WelcomeAction({
+  complete,
+  disabled,
+  icon,
+  label,
+  onClick,
+}: {
+  complete: boolean;
+  disabled?: boolean;
+  icon: "github";
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={`welcome-option is-social${complete ? " is-complete" : ""}`}
+      disabled={disabled}
+      onClick={onClick}
+      type="button"
+    >
+      <span><Icon name={icon} /></span>
+      <strong>{label}</strong>
+      <Icon name={complete ? "check" : "external"} />
+    </button>
+  );
+}
+
+function PrimaryButton({
+  children,
+  disabled = false,
+  onClick,
+}: {
+  children: ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button className="button-primary" disabled={disabled} onClick={onClick} type="button">
+      {children}
+    </button>
+  );
+}
+
+function SecondaryButton({
+  children,
+  disabled = false,
+  icon,
+  onClick,
+}: {
+  children: ReactNode;
+  disabled?: boolean;
+  icon?: IconName;
+  onClick: () => void;
+}) {
+  return (
+    <button className="button-secondary" disabled={disabled} onClick={onClick} type="button">
+      {icon ? <Icon name={icon} /> : null}
+      <span>{children}</span>
+    </button>
+  );
+}
+
+function IconButton({
+  disabled = false,
+  icon,
+  label,
+  onClick,
+}: {
+  disabled?: boolean;
+  icon: IconName;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      aria-label={label}
+      className="icon-button"
+      disabled={disabled}
+      onClick={onClick}
+      title={label}
+      type="button"
+    >
+      <Icon name={icon} />
+    </button>
+  );
+}
+
+function Switch({
+  checked,
+  disabled = false,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <button
+      aria-checked={checked}
+      className={`switch${checked ? " is-on" : ""}`}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      role="switch"
+      type="button"
+    >
+      <span aria-hidden="true" />
+    </button>
+  );
+}
+
+const languageOptions = (Object.keys(languages) as Language[]).map(value => ({ value, ...languages[value] }));
+
+function LanguageMenu({ copy, language, onChange }: { copy: Copy; language: Language; onChange: (language: Language) => void }) {
+  const [open, setOpen] = useState(false);
+  const options = languageOptions;
+  const selected = options.find((option) => option.value === language) ?? options[0];
+
+  return (
+    <div
+      className={`language-menu${open ? " is-open" : ""}`}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setOpen(false);
+      }}
+    >
+      <button
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className="language-menu-trigger"
+        onClick={() => setOpen((current) => !current)}
+        type="button"
+      >
+        <span>{selected.label}</span>
+        <Icon name="chevron" />
+      </button>
+      {open ? (
+        <>
+          <button
+            aria-label={`${copy.close}: ${copy.language}`}
+            className="language-menu-scrim"
+            onClick={() => setOpen(false)}
+            type="button"
+          />
+          <div aria-label={copy.language} className="language-menu-panel" role="listbox">
+            {options.map((option) => (
+              <button
+                aria-selected={option.value === language}
+                className={option.value === language ? "is-selected" : ""}
+                key={option.value}
+                onClick={() => {
+                  setOpen(false);
+                  if (option.value !== language) onChange(option.value);
+                }}
+                role="option"
+                type="button"
+              >
+                <span>{option.label}</span>
+                {option.value === language ? <Icon name="check" /> : null}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function StateDot({ state }: { state: "idle" | "ready" | "busy" | "error" }) {
+  return <i aria-hidden="true" className={`state-dot is-${state}`} />;
+}
+
+function ActionDot({ pulse = false, tone }: { pulse?: boolean; tone: "required" | "optional" | "success" | "error" }) {
+  return <i aria-hidden="true" className={`action-dot is-${tone}${pulse ? " is-pulse" : ""}`} />;
+}
+
+function BrandMark({ small = false }: { small?: boolean }) {
+  return (
+    <span aria-hidden="true" className={`brand-mark${small ? " is-small" : ""}`}>
+      <img alt="" draggable={false} src={FAME_ICON_URL} />
+    </span>
+  );
+}
+
+function ErrorToast({ copy, message, onDismiss }: { copy: Copy; message: string; onDismiss: () => void }) {
+  return (
+    <div
+
+      className="error-toast"
+
+    >
+      <StateDot state="error" />
+      <span>
+        <strong>{copy.error}</strong>
+        <p>{message}</p>
+      </span>
+      <button onClick={onDismiss} type="button">{copy.dismiss}</button>
+    </div>
+  );
+}
+
+export function SessionRefreshReminder({
+  busy,
+  copy,
+  onDismiss,
+  onLogout,
+}: {
+  busy: boolean;
+  copy: Copy;
+  onDismiss: () => void;
+  onLogout: () => void;
+}) {
+  return (
+    <aside
+
+      aria-live="polite"
+      className="session-refresh-reminder"
+
+    >
+      <span className="session-refresh-reminder-icon"><Icon name="alert" /></span>
+      <div className="session-refresh-reminder-copy">
+        <strong>{copy.sessionReminderTitle}</strong>
+        <p>{copy.sessionReminderBody}</p>
+      </div>
+      <div className="session-refresh-reminder-actions">
+        <button className="text-button" disabled={busy} onClick={onDismiss} type="button">
+          {copy.dismiss}
+        </button>
+        <button className="button-primary" disabled={busy} onClick={onLogout} type="button">
+          {copy.logOut}
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function BiggerContextRecommendation({
+  busy,
+  checked,
+  copy,
+  onChange,
+  onClose,
+}: {
+  busy: boolean;
+  checked: boolean;
+  copy: Copy;
+  onChange: (checked: boolean) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div
+
+      aria-describedby="bigger-context-recommendation-body"
+      aria-labelledby="bigger-context-recommendation-title"
+      aria-modal="true"
+      className="bigger-context-recommendation-backdrop"
+
+      role="dialog"
+
+    >
+      <section
+
+        className="bigger-context-recommendation"
+
+      >
+        <header className="bigger-context-recommendation-header">
+          <small>{copy.biggerContext}</small>
+          <h2 id="bigger-context-recommendation-title">{copy.biggerContextRecommendationTitle}</h2>
+        </header>
+        <p className="bigger-context-recommendation-body" id="bigger-context-recommendation-body">{copy.biggerContextRecommendationBody}</p>
+        <div className="bigger-context-recommendation-toggle">
+          <div>
+            <strong>{copy.biggerContext}</strong>
+            <p>{copy.biggerContextRecommendationToggleBody}</p>
+          </div>
+          <Switch checked={checked} disabled={busy} onChange={onChange} />
+        </div>
+        {checked ? <p className="bigger-context-recommendation-restart">{copy.restartCodex}</p> : null}
+        <footer>
+          <SecondaryButton disabled={busy} onClick={onClose}>{copy.close}</SecondaryButton>
+        </footer>
+      </section>
+    </div>
+  );
+}
+
+function McpMark() {
+  return <i aria-hidden="true" className="mcp-mark" />;
+}
+
+function LaunchLoading() {
+  return (
+    <main className="launch-loading">
+      <BrandMark />
+      <span />
+    </main>
+  );
+}
+
+function FatalMessage({ message }: { message: string }) {
+  return (
+    <main className="fatal-message">
+      <BrandMark />
+      <h1>Fame Codex</h1>
+      <p>{message}</p>
+    </main>
+  );
+}
+
+function browserTabTitleFromTitle(value: string | undefined, copy: Copy): string {
+  const title = value?.trim();
+  if (!title || title === "about:blank" || title.includes("fame-codex-browser-host")) return copy.newChat;
+  return title.replace(/\s*[|–-]\s*ChatGPT\s*$/i, "") || copy.newChat;
+}
+
+function browserTabTone(status: BrowserState["tabs"][number]["status"]): "idle" | "ready" | "busy" | "error" {
+  if (status === "error" || status === "aborted") return "error";
+  if (status === "loading" || status === "running" || status === "testing") return "busy";
+  if (status === "ready") return "ready";
+  return "idle";
+}
+
+function formatBrowserAddress(url: string | undefined, copy: Copy): string {
+  if (!url || url.startsWith("about:blank")) return copy.browserAddress;
+  try {
+    const parsed = new URL(url);
+    return `${parsed.hostname}${parsed.pathname === "/" ? "" : parsed.pathname}`;
+  } catch {
+    return copy.browserAddress;
+  }
+}
+
+function messageOf(value: unknown): string {
+  return value instanceof Error ? value.message : String(value);
+}
+
+function platformLabel(value: string): string {
+  return value === "darwin" ? "macOS" : value === "win32" ? "Windows" : value === "linux" ? "Linux" : value;
+}
+
+function humanEvent(value: string): string {
+  return value.split(".").map((part) => part.replaceAll("_", " ")).join(" · ");
+}
+
+function logDetail(detail: Record<string, unknown>): string {
+  const entries = Object.entries(detail).filter(([, value]) => value !== undefined && value !== null);
+  if (entries.length === 0) return "";
+  return entries
+    .slice(0, 3)
+    .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`)
+    .join(" · ");
+}
+
+function formatTime(value: string, language: Language): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleTimeString(languages[language].locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+}
