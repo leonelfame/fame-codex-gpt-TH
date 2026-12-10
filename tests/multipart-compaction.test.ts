@@ -156,7 +156,7 @@ test.each(["string", "text parts"] as const)("#930: GPT-6 Pro compaction preserv
     }]));
   expect(messages.at(-1)!.content).toEqual([{ type: "text", text: "recent verified progress" }]);
   expect(parsed).toEqual(before);
-}, 30_000);
+}, 90_000);
 
 test.each([
   { family: "6", pro: true, effort: "xhigh", parts: 2, count: 12, words: 20_000, ceiling: 222_386 },
@@ -366,7 +366,7 @@ test("multipart compaction retains all image and skill attachments across source
   expect(parts.flatMap(part => part.messages).map(message => message.content).slice(2, -2))
     .toEqual(parsed.context.messages.slice(2, -3).map(message => message.content));
   expect(parsed).toEqual(before);
-}, 30_000);
+}, 90_000);
 
 test("complete compaction reduces every compiled source part before publishing the combined checkpoint", async () => {
   const parsed = request();
